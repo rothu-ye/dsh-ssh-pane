@@ -13,12 +13,18 @@
  * verify the tarball contents, publish, then poll the registry until the new
  * version is visible. Sources stay uncommitted on purpose: commit and tag after
  * you have seen the release land.
+ *
+ * Note: every child process runs with inherited or ignored stdio. A sandboxed
+ * DSH host refuses piped stdio for child processes (EPERM on named pipes), so
+ * this script never captures a child's stdout — it reads exit codes instead and
+ * lists the tarball with Node's own zlib.
  */
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { gunzipSync } from 'node:zlib'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const PKG = join(ROOT, 'package.json')
@@ -44,31 +50,31 @@ const args = process.argv.slice(2)
 const dry = args.includes('--dry')
 const requested = args.find((value) => !value.startsWith('--')) || 'patch'
 
-/** Run one command, inheriting the terminal, and return its stdout. */
+/** Run one command with the terminal attached; a non-zero exit throws. */
 function run(command, commandArgs, options = {}) {
   return execFileSync(command, commandArgs, { cwd: ROOT, stdio: 'inherit', ...options })
 }
 
-/** Run one command and capture its stdout as text. */
-function capture(command, commandArgs) {
-  return execFileSync(command, commandArgs, { cwd: ROOT, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
+/** Whether `command` exists, without capturing any output. */
+function available(command, commandArgs) {
+  try {
+    execFileSync(command, commandArgs, { cwd: ROOT, stdio: 'ignore' })
+    return true
+  } catch (error) {
+    return error.code !== 'ENOENT'
+  }
 }
 
 /** The command line that runs pnpm on this machine. */
 function pnpm() {
   if (process.env.PNPM_JS) return [process.execPath, [process.env.PNPM_JS]]
-  try {
-    capture('pnpm', ['--version'])
-    return ['pnpm', []]
-  } catch {
-    // Fall through to the runtime DSH ships.
-  }
+  if (available('pnpm', ['--version'])) return ['pnpm', []]
   const candidates = [
-    join(process.env.LOCALAPPDATA || '', '..', 'dsh', 'dsh-runtimes', 'dsh-primary-runtime', 'dependencies', 'pnpm', 'bin', 'pnpm.mjs'),
     'F:/dsh-home/dsh-runtimes/dsh-primary-runtime/dependencies/pnpm/bin/pnpm.mjs',
+    'C:/Users/' + (process.env.USERNAME || '') + '/.dsh/dsh-runtimes/dsh-primary-runtime/dependencies/pnpm/bin/pnpm.mjs',
   ]
   for (const candidate of candidates) {
-    if (candidate && existsSync(candidate)) return [process.execPath, [resolve(candidate)]]
+    if (existsSync(candidate)) return [process.execPath, [candidate]]
   }
   throw new Error('pnpm not found: put it on PATH or set PNPM_JS to pnpm.mjs')
 }
@@ -85,26 +91,47 @@ function nextVersion(current, request) {
 
 /** Refuse to release on top of uncommitted work. */
 function checkGit() {
-  try {
-    const status = capture('git', ['status', '--porcelain']).trim()
-    if (status !== '' && !dry) {
-      console.log('git working tree is not clean:')
-      console.log(status)
-      throw new Error('commit or stash first, or pass --dry')
+  for (const gitArgs of [['diff', '--quiet'], ['diff', '--cached', '--quiet']]) {
+    try {
+      execFileSync('git', gitArgs, { cwd: ROOT, stdio: 'ignore' })
+    } catch (error) {
+      if (error.code === 'ENOENT') {
+        console.log('git not on PATH, skipping the cleanliness check')
+        return
+      }
+      if (dry) {
+        console.log('git     : dirty (ignored by --dry)')
+        return
+      }
+      throw new Error('the working tree is not clean — commit or stash first, or pass --dry')
     }
-  } catch (error) {
-    if (String(error.message).indexOf('not clean') >= 0) throw error
-    console.log('git unavailable, skipping the cleanliness check')
   }
+  console.log('git     : clean')
 }
 
 /** Syntax-check both halves with this Node. */
 function checkSyntax() {
   for (const file of ['client.js', 'index.js', 'scripts/release.mjs']) {
     process.stdout.write('check ' + file + ' … ')
-    capture(process.execPath, ['--check', join(ROOT, file)])
+    run(process.execPath, ['--check', join(ROOT, file)])
     console.log('ok')
   }
+}
+
+/** The file names inside a gzipped tar, read without any child process. */
+function tarEntries(tarball) {
+  const buffer = gunzipSync(readFileSync(tarball))
+  const names = []
+  for (let offset = 0; offset + 512 <= buffer.length;) {
+    const header = buffer.subarray(offset, offset + 512)
+    const name = header.subarray(0, 100).toString('utf8').replace(/\0[\s\S]*$/, '')
+    if (name === '') break
+    const sizeField = header.subarray(124, 136).toString('utf8').replace(/\0[\s\S]*$/, '').trim()
+    const size = parseInt(sizeField, 8) || 0
+    names.push(name.replace(/^package\//, ''))
+    offset += 512 + Math.ceil(size / 512) * 512
+  }
+  return names
 }
 
 /** Pack, then prove the tarball holds every file a user needs. */
@@ -114,10 +141,7 @@ function packAndVerify(version) {
   run(command, prefix.concat(['--dir', ROOT, 'pack', '--pack-destination', out]))
   const tarball = join(out, NAME + '-' + version + '.tgz')
   if (!existsSync(tarball)) throw new Error('pack produced no tarball at ' + tarball)
-  const list = capture('tar', ['-tzf', tarball])
-    .split('\n')
-    .map((line) => line.replace(/^package\//, '').trim())
-    .filter(Boolean)
+  const list = tarEntries(tarball)
   const missing = REQUIRED.filter((file) => list.indexOf(file) < 0)
   console.log('packed  :', list.length, 'files')
   if (missing.length > 0) throw new Error('tarball is missing: ' + missing.join(', '))
@@ -125,7 +149,7 @@ function packAndVerify(version) {
   rmSync(out, { recursive: true, force: true })
 }
 
-/** Publish through a throwaway user config so no token touches the disk. */
+/** Publish through a throwaway user config so no token touches the project. */
 function publish() {
   const token = process.env.NPM_TOKEN || ''
   if (token === '') throw new Error('NPM_TOKEN is not set')
@@ -152,9 +176,10 @@ async function confirm(version) {
       })
       const body = await response.json()
       if (body.versions && body.versions[version]) {
-        console.log('published:', NAME + '@' + version, '→ latest is', body['dist-tags'].latest)
+        console.log('published:', NAME + '@' + version, '| latest is', body['dist-tags'].latest)
         if (body['dist-tags'].latest !== version) {
-          console.log('warning :  latest points at', body['dist-tags'].latest, '— approve the staged release on npmjs.com')
+          console.log('warning : latest still points at', body['dist-tags'].latest)
+          console.log('          approve the staged release at https://www.npmjs.com/package/' + NAME)
         }
         return true
       }

@@ -22,14 +22,20 @@
 
 需要先装好 `dsh-ssh` 并至少配置一台主机，否则标签页打开后主机下拉框是空的。
 
-从源码安装（本地链接方式）：
+从 npm 安装：
+
+```sh
+dsh plugin add dsh-ssh-pane
+```
+
+或从源码安装（本地链接）：
 
 ```sh
 git clone https://github.com/rothu-ye/dsh-ssh-pane.git
 dsh plugin --profile desktop add link:$(pwd)/dsh-ssh-pane
 ```
 
-或者用插件市场 / 插件管理器安装本目录。
+也可以直接在本机的插件市场里搜索 `dsh-ssh-pane`。社区目录的收录 PR（[awesome-dsh-plugin#20710](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/pull/20710)）合并后即可在市场里搜到。
 
 安装后**刷新页面**（Ctrl+R）：客户端 bundle 是新增的，只有 `pnpm run dev:web` 在跑时才会免刷新热更新。
 

@@ -125,10 +125,32 @@ dsh plugin --profile desktop add link:$(pwd)/dsh-ssh-pane
 
 | 版本 | 变化 |
 |---|---|
+| 0.4.1 | 声明 DSH 兼容范围（`peerDependencies`）、新增一条命令的发布脚本 |
 | 0.4.0 | 文件/文件夹右键菜单（下载、复制路径、复制到、重命名、删除、新建、上传到此处、在终端中打开）；修复取消下载后又弹一次的问题 |
 | 0.3.0 | 文件树支持上传（多选、进度）与单文件下载 |
 | 0.2.0 | 每个标签绑定一台主机（`multiple`）、左侧远程文件树、双击插入路径、标签显示主机名 |
 | 0.1.0 | 单个 SSH 终端标签页 |
+
+## 发版
+
+工作区必须干净（脚本会检查），然后一条命令：
+
+```sh
+NPM_TOKEN=<可绕过 2FA 的令牌> node scripts/release.mjs patch    # 或 minor / major / 0.5.0
+```
+
+脚本依次做：bump 版本 → 语法检查 `client.js` / `index.js` → 打包并校验 tarball 必含文件 → 发布 → 轮询 registry 确认新版本可见。看不到新版本时会提示去 npmjs.com 批准 staged release。
+
+`--dry` 只跑检查和打包，不发布、不改版本号。
+
+发布完成后提交并打标签：
+
+```sh
+git add -A && git commit -m "chore: release 0.4.2"
+git tag v0.4.2 && git push && git push --tags
+```
+
+DSH 升级后请回归：开标签、文件树、上传下载、右键菜单。客户端注册依赖 `sidebarRightTabs` 与 `slots` 两个服务名，改名会让注册静默失效。
 
 ## 许可
 

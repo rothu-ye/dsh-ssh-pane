@@ -25,6 +25,14 @@
   "engines": {
     "node": ">=24.9.0"
   },
+  "peerDependencies": {
+    "@deepseek-ai/dsh": ">=0.2.2-rc.3"
+  },
+  "peerDependenciesMeta": {
+    "@deepseek-ai/dsh": {
+      "optional": true
+    }
+  },
   "exports": {
     ".": "./index.js",
     "./client": "./client.js",
@@ -39,7 +47,8 @@
     "docs",
     "icon.svg",
     "assets",
-    "README.md"
+    "README.md",
+    "scripts"
   ],
   "dsh": {
     "bundle": {

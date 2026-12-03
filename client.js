@@ -1,5 +1,5 @@
 /**
- * Browser half of @local/dsh-ssh-pane.
+ * Browser half of dsh-ssh-pane.
  *
  * Registers a right-sidebar tab type (`dsh-ssh-pane`) that hosts one remote
  * host: an SFTP file tree on the left and an xterm terminal on the right. The
@@ -15,12 +15,12 @@
  * can stay open side by side.
  */
 window.__ModuleLoader__.load({
-  id: '@local/dsh-ssh-pane',
+  id: 'dsh-ssh-pane',
   factory(require) {
     const React = require('react')
     const h = React.createElement
 
-    const TAB_ID = '@local/dsh-ssh-pane'
+    const TAB_ID = 'dsh-ssh-pane'
     const TAB_KIND = 'dsh-ssh-pane'
     const ASSET = {
       css: '/dsh-ssh-pane/xterm.css',

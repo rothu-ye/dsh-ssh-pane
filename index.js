@@ -1,5 +1,5 @@
 /**
- * Host half of @local/dsh-ssh-pane.
+ * Host half of dsh-ssh-pane.
  *
  * Serves the three xterm assets the browser half needs (the UMD build, its fit
  * addon, and its stylesheet) from this package's own `assets/` directory. They

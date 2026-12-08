@@ -81,6 +81,18 @@ window.__ModuleLoader__.load({
       done: '完成',
       ok: '确定',
       cancel: '取消',
+      selected: '已选',
+      items: '项',
+      filesCount: '个文件',
+      preparing: '正在统计',
+      pulling: '正在拉取',
+      downloadZip: '下载为 ZIP',
+      downloadTree: '下载到文件夹…',
+      downloadTar: '远端打包 tar.gz',
+      tooLarge: '选区超过 300 MB，请改用「远端打包 tar.gz」',
+      walkLimit: '目录条目超过 20000，请改用「远端打包 tar.gz」',
+      emptySelection: '选区里没有可下载的文件',
+      noDirectoryPicker: '当前环境不支持目录选择器，请改用「下载为 ZIP」',
       noHosts: '还没有配置主机，请先在左侧 SSH 面板里添加。',
       hostsFail: '读取主机列表失败',
       socketFail: '终端通道打开失败',
@@ -132,6 +144,18 @@ window.__ModuleLoader__.load({
       done: 'Done',
       ok: 'OK',
       cancel: 'Cancel',
+      selected: 'selected',
+      items: 'items',
+      filesCount: 'files',
+      preparing: 'Collecting',
+      pulling: 'Fetching',
+      downloadZip: 'Download as ZIP',
+      downloadTree: 'Download into a folder…',
+      downloadTar: 'Pack a tar.gz on the host',
+      tooLarge: 'The selection is over 300 MB — use "Pack a tar.gz on the host" instead',
+      walkLimit: 'More than 20000 entries — use "Pack a tar.gz on the host" instead',
+      emptySelection: 'The selection holds no downloadable file',
+      noDirectoryPicker: 'This environment has no directory picker — use "Download as ZIP"',
       noHosts: 'No host configured yet — add one in the SSH panel first.',
       hostsFail: 'Could not read the host list',
       socketFail: 'The terminal channel failed to open',
@@ -159,6 +183,12 @@ window.__ModuleLoader__.load({
           link.href = ASSET.css
           link.setAttribute('data-dsh-ssh-pane', '')
           document.head.appendChild(link)
+        }
+        if (document.querySelector('style[data-dsh-ssh-pane]') === null) {
+          const style = document.createElement('style')
+          style.setAttribute('data-dsh-ssh-pane', '')
+          style.textContent = '@keyframes dsh-ssh-pane-sweep{0%{transform:translateX(-120%)}100%{transform:translateX(320%)}}'
+          document.head.appendChild(style)
         }
         if (!globalThis.Terminal) await injectScript(ASSET.term)
         if (!globalThis.FitAddon) await injectScript(ASSET.fit)
@@ -431,6 +461,36 @@ window.__ModuleLoader__.load({
     }
 
     /**
+     * dsh-ssh writes the remote basename into a Content-Disposition header,
+     * and a header value outside Latin-1 makes Node throw before the body, so
+     * the route answers 400 and the transfer never starts. A name that is not
+     * plain ASCII therefore travels through an ASCII temporary copy.
+     * @param remotePath - the path the user asked for.
+     * @returns whether the name needs that detour.
+     */
+    function needsAsciiAlias(remotePath) {
+      return /[^\x20-\x7e]/.test(baseName(remotePath))
+    }
+
+    /**
+     * Run `work` against a path the download route accepts, copying a
+     * non-ASCII name to a temporary one first and removing it afterwards.
+     * @param alias - host alias.
+     * @param remotePath - the real remote path.
+     * @param work - receives the path the route can serve.
+     */
+    async function withAsciiPath(alias, remotePath, work) {
+      if (!needsAsciiAlias(remotePath)) return work(remotePath)
+      const temp = '/tmp/.dsh-pane-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8)
+      await execRemote(alias, 'cp -a -- ' + shQuote(remotePath) + ' ' + shQuote(temp))
+      try {
+        return await work(temp)
+      } finally {
+        try { await execRemote(alias, 'rm -f -- ' + shQuote(temp)) } catch { /* best effort */ }
+      }
+    }
+
+    /**
      * Pack one remote directory with tar, download the archive, then remove it.
      * @returns the saved filename and byte count.
      */
@@ -603,38 +663,239 @@ window.__ModuleLoader__.load({
       ))
     }
 
-    // -------------------------------------------------------- file tree
+    // -------------------------------------------------------- transfers
+
+    /** List one remote directory; throws with the route's own message. */
+    async function listRemote(alias, path) {
+      const url = API.ls + '?alias=' + encodeURIComponent(alias) + '&path=' + encodeURIComponent(path)
+      const response = await fetch(url, { credentials: 'same-origin' })
+      const payload = await response.json().catch(() => undefined)
+      if (!response.ok) throw new Error(payload && payload.error ? payload.error : 'HTTP ' + response.status)
+      return payload && Array.isArray(payload.entries) ? payload.entries : []
+    }
+
+    /** Hard ceiling before a browser-side archive becomes a bad idea. */
+    const ARCHIVE_LIMIT_BYTES = 300 * 1024 * 1024
+    /** Hard ceiling on entries walked in one operation. */
+    const WALK_LIMIT = 20000
 
     /**
-     * A lazy remote directory tree over dsh-ssh's SFTP listing route. Each
-     * directory is fetched the first time it expands; collapsing keeps it.
+     * Walk every selected root into a flat file list, keeping the path each
+     * file must take inside the archive or the chosen folder.
+     * @param alias - host alias.
+     * @param roots - selected entries ({ path, rel, type }).
+     * @param onTick - progress callback while walking.
+     * @returns every file with its archive-relative path and the byte total.
+     */
+    async function collectRemoteFiles(alias, roots, onTick) {
+      const files = []
+      let totalBytes = 0
+      let visited = 0
+      const queue = roots.map((root) => ({ path: root.path, rel: root.rel, type: root.type, size: root.size }))
+      while (queue.length > 0) {
+        const item = queue.shift()
+        visited++
+        if (visited > WALK_LIMIT) throw new Error('WALK_LIMIT')
+        if (item.type === 'file') {
+          files.push({ remote: item.path, rel: item.rel })
+          totalBytes += typeof item.size === 'number' ? item.size : 0
+        } else if (item.type === 'dir') {
+          const entries = await listRemote(alias, item.path)
+          for (const entry of entries) {
+            const type = entry.type === 'dir' ? 'dir' : entry.type === 'file' ? 'file' : 'skip'
+            if (type === 'skip') continue
+            queue.push({
+              path: joinPath(item.path, entry.name),
+              rel: item.rel + '/' + entry.name,
+              type,
+              size: entry.size,
+            })
+          }
+        }
+        if (onTick !== undefined) onTick({ entries: visited, files: files.length, bytes: totalBytes })
+      }
+      return { files, totalBytes }
+    }
+
+    // ------------------------------------------------------------- zip
+
+    /** CRC-32 lookup table, built once. */
+    const CRC_TABLE = (() => {
+      const table = new Uint32Array(256)
+      for (let index = 0; index < 256; index++) {
+        let value = index
+        for (let bit = 0; bit < 8; bit++) value = value & 1 ? 0xedb88320 ^ (value >>> 1) : value >>> 1
+        table[index] = value >>> 0
+      }
+      return table
+    })()
+
+    /** The ZIP checksum for one byte range. */
+    function crc32(bytes) {
+      let crc = 0xffffffff
+      for (let index = 0; index < bytes.length; index++) {
+        crc = CRC_TABLE[(crc ^ bytes[index]) & 0xff] ^ (crc >>> 8)
+      }
+      return (crc ^ 0xffffffff) >>> 0
+    }
+
+    /** Pack a Date into the DOS time and date words a ZIP header carries. */
+    function dosDateTime(date) {
+      const time = (date.getHours() << 11) | (date.getMinutes() << 5) | Math.floor(date.getSeconds() / 2)
+      const day = ((date.getFullYear() - 1980) << 9) | ((date.getMonth() + 1) << 5) | date.getDate()
+      return { time: time & 0xffff, date: day & 0xffff }
+    }
+
+    /**
+     * A minimal ZIP writer: stored (uncompressed) entries, UTF-8 names. No
+     * dependency, and Windows Explorer opens the result without a helper.
+     */
+    class ZipWriter {
+      constructor() {
+        this.parts = []
+        this.entries = []
+        this.offset = 0
+      }
+
+      /** Append one stored file. */
+      add(name, bytes) {
+        const nameBytes = new TextEncoder().encode(name)
+        const crc = crc32(bytes)
+        const stamp = dosDateTime(new Date())
+        const local = new Uint8Array(30 + nameBytes.length)
+        const view = new DataView(local.buffer)
+        view.setUint32(0, 0x04034b50, true)
+        view.setUint16(4, 20, true)
+        view.setUint16(6, 0x0800, true)
+        view.setUint16(8, 0, true)
+        view.setUint16(10, stamp.time, true)
+        view.setUint16(12, stamp.date, true)
+        view.setUint32(14, crc, true)
+        view.setUint32(18, bytes.length, true)
+        view.setUint32(22, bytes.length, true)
+        view.setUint16(26, nameBytes.length, true)
+        view.setUint16(28, 0, true)
+        local.set(nameBytes, 30)
+        this.parts.push(local, bytes)
+        this.entries.push({ name: nameBytes, crc, size: bytes.length, offset: this.offset, time: stamp.time, date: stamp.date })
+        this.offset += local.length + bytes.length
+      }
+
+      /** Close the archive and return it as a Blob. */
+      finish() {
+        const central = []
+        let centralSize = 0
+        for (const entry of this.entries) {
+          const head = new Uint8Array(46 + entry.name.length)
+          const view = new DataView(head.buffer)
+          view.setUint32(0, 0x02014b50, true)
+          view.setUint16(4, 20, true)
+          view.setUint16(6, 20, true)
+          view.setUint16(8, 0x0800, true)
+          view.setUint16(10, 0, true)
+          view.setUint16(12, entry.time, true)
+          view.setUint16(14, entry.date, true)
+          view.setUint32(16, entry.crc, true)
+          view.setUint32(20, entry.size, true)
+          view.setUint32(24, entry.size, true)
+          view.setUint16(28, entry.name.length, true)
+          view.setUint16(30, 0, true)
+          view.setUint16(32, 0, true)
+          view.setUint16(34, 0, true)
+          view.setUint16(36, 0, true)
+          view.setUint32(38, 0, true)
+          view.setUint32(42, entry.offset, true)
+          head.set(entry.name, 46)
+          central.push(head)
+          centralSize += head.length
+        }
+        const end = new Uint8Array(22)
+        const view = new DataView(end.buffer)
+        view.setUint32(0, 0x06054b50, true)
+        view.setUint16(4, 0, true)
+        view.setUint16(6, 0, true)
+        view.setUint16(8, this.entries.length, true)
+        view.setUint16(10, this.entries.length, true)
+        view.setUint32(12, centralSize, true)
+        view.setUint32(16, this.offset, true)
+        view.setUint16(20, 0, true)
+        return new Blob(this.parts.concat(central, [end]), { type: 'application/zip' })
+      }
+    }
+
+    /** Hand one Blob to the user as a file download. */
+    function saveBlob(blob, filename) {
+      const objectUrl = URL.createObjectURL(blob)
+      const anchor = document.createElement('a')
+      anchor.href = objectUrl
+      anchor.download = filename
+      document.body.appendChild(anchor)
+      anchor.click()
+      anchor.remove()
+      setTimeout(() => URL.revokeObjectURL(objectUrl), 20000)
+    }
+
+    /** Fetch one remote file completely into memory. */
+    async function fetchRemoteFile(alias, remotePath) {
+      const url = API.download + '?alias=' + encodeURIComponent(alias) + '&remotePath=' + encodeURIComponent(remotePath)
+      const response = await fetch(url, { credentials: 'same-origin' })
+      if (!response.ok) {
+        const text = await response.text().catch(() => '')
+        throw new Error(text === '' ? 'HTTP ' + response.status : text.slice(0, 200))
+      }
+      return new Uint8Array(await response.arrayBuffer())
+    }
+
+    // -------------------------------------------------------- file tree
+
+    /** A thin progress bar; indeterminate while the byte total is unknown. */
+    function ProgressBar(props) {
+      const indeterminate = props.indeterminate === true
+      return h('div', {
+        style: {
+          height: '3px', borderRadius: '2px', overflow: 'hidden',
+          background: 'var(--dsw-alias-border-l1, #2a2f3a)', margin: '0 8px 4px',
+        },
+      }, h('div', {
+        style: {
+          height: '100%',
+          width: indeterminate ? '35%' : Math.max(2, Math.min(100, props.percent || 0)) + '%',
+          background: props.error === true
+            ? 'var(--dsw-alias-state-error-primary, #e5534b)'
+            : 'var(--dsw-alias-state-business-primary, #4c8dff)',
+          transition: indeterminate ? 'none' : 'width 120ms linear',
+          animation: indeterminate ? 'dsh-ssh-pane-sweep 1.1s ease-in-out infinite' : 'none',
+        },
+      }))
+    }
+
+    /**
+     * A lazy remote directory tree over dsh-ssh's SFTP routes, with a
+     * multi-selection, an archive/folder download and a right-click menu.
      * @param props.alias - host alias to list.
      * @param props.width - the column's pixel width.
      * @param props.onInsertPath - receives a clicked file's remote path.
+     * @param props.onRunText - receives a shell command to type.
      */
     function FileTree(props) {
       const alias = props.alias
       const [expanded, setExpanded] = React.useState({})
       const [listing, setListing] = React.useState({})
-      const [loading, setLoading] = React.useState({})
       const [error, setError] = React.useState('')
-      const [selected, setSelected] = React.useState('')
+      const [selection, setSelection] = React.useState([])
       const [currentDir, setCurrentDir] = React.useState('/')
       const [transfer, setTransfer] = React.useState(undefined)
       const [menu, setMenu] = React.useState(undefined)
       const [dialog, setDialog] = React.useState(undefined)
       const fileInputRef = React.useRef(null)
       const uploadTargetRef = React.useRef('/')
+      const anchorRef = React.useRef('')
+      const visibleRef = React.useRef([])
 
       const load = React.useCallback(async (path) => {
-        setLoading((current) => ({ ...current, [path]: true }))
         setError('')
         try {
-          const url = API.ls + '?alias=' + encodeURIComponent(alias) + '&path=' + encodeURIComponent(path)
-          const response = await fetch(url, { credentials: 'same-origin' })
-          const payload = await response.json()
-          if (!response.ok) throw new Error(payload && payload.error ? payload.error : 'HTTP ' + response.status)
-          const entries = Array.isArray(payload.entries) ? payload.entries.slice() : []
+          const entries = (await listRemote(alias, path)).slice()
           entries.sort((a, b) => {
             const ad = a.type === 'dir' ? 0 : 1
             const bd = b.type === 'dir' ? 0 : 1
@@ -645,8 +906,6 @@ window.__ModuleLoader__.load({
         } catch (failure) {
           setListing((current) => ({ ...current, [path]: [] }))
           setError(L.loadFail + ': ' + (failure && failure.message ? failure.message : String(failure)))
-        } finally {
-          setLoading((current) => ({ ...current, [path]: false }))
         }
       }, [alias])
 
@@ -654,10 +913,12 @@ window.__ModuleLoader__.load({
       React.useEffect(() => {
         setExpanded({ '/': true })
         setListing({})
-        setSelected('')
+        setSelection([])
         setCurrentDir('/')
         setTransfer(undefined)
+        setMenu(undefined)
         setError('')
+        anchorRef.current = ''
         if (alias !== '') load('/')
       }, [alias, load])
 
@@ -688,15 +949,15 @@ window.__ModuleLoader__.load({
         if (files.length === 0) return
         for (const file of files) {
           const name = file.name
-          setTransfer({ label: L.uploading + ' ' + name, percent: 0 })
+          setTransfer({ label: L.uploading + ' ' + name, percent: 0, phase: 'streaming' })
           try {
             await uploadFile(file, alias, joinPath(dir, name), (progress) => {
-              setTransfer({ label: L.uploading + ' ' + name, percent: Math.round(progress.percent || 0) })
+              setTransfer({ label: L.uploading + ' ' + name, percent: Math.round(progress.percent || 0), phase: 'streaming' })
             })
             reloadDir(dir)
-            setTransfer({ label: L.uploadDone + ' ' + name, percent: 100 })
+            setTransfer({ label: L.uploadDone + ' ' + name, percent: 100, phase: 'done' })
           } catch (failure) {
-            setTransfer({ label: L.uploadFail + ': ' + (failure && failure.message ? failure.message : String(failure)), percent: 0 })
+            setTransfer({ label: L.uploadFail + ': ' + (failure && failure.message ? failure.message : String(failure)), percent: 0, phase: 'error' })
           }
         }
       }
@@ -710,119 +971,15 @@ window.__ModuleLoader__.load({
       /** Show a failure or the cancellation note in the transfer line. */
       const report = (failure) => {
         if (failure instanceof TransferCancelled) {
-          setTransfer({ label: L.downloadCancel, percent: 0 })
+          setTransfer({ label: L.downloadCancel, percent: 0, phase: 'idle' })
           return
         }
-        setTransfer({ label: failure && failure.message ? failure.message : String(failure), percent: 0 })
-      }
-
-      /** Download one entry: a file as-is, a directory as a tar.gz archive. */
-      const handleDownload = async (entry) => {
-        const name = entry.name
-        if (entry.type === 'dir' && entry.path === '/') {
-          setTransfer({ label: L.rootDenied, percent: 0 })
-          return
-        }
-        const progress = (update) => {
-          setTransfer({ label: L.downloading + ' ' + name, percent: Math.round(update.percent || 0) })
-        }
-        setTransfer({ label: L.downloading + ' ' + name, percent: 0 })
-        try {
-          if (entry.type === 'dir') {
-            setTransfer({ label: L.packing + ' ' + name, percent: 0 })
-            const packed = await downloadDirectory(alias, entry.path, progress)
-            setTransfer({ label: L.downloadDone + ' → ' + packed.filename, percent: 100 })
-          } else {
-            const result = await downloadFile(alias, entry.path, progress)
-            setTransfer({ label: L.downloadDone + ' → ' + result.filename, percent: 100 })
-          }
-        } catch (failure) {
-          report(failure)
-        }
-      }
-
-      /** Run one context-menu action against one entry (or the tree background). */
-      const runAction = async (action, entry) => {
-        setMenu(undefined)
-        if (action === 'download') { await handleDownload(entry); return }
-        const target = entry.path
-        const name = entry.name
-        const parent = entry.type === 'dir' ? target : parentPath(target)
-        try {
-          if (action === 'copyPath') {
-            try { await navigator.clipboard.writeText(target) } catch { /* clipboard may be blocked */ }
-            setTransfer({ label: L.copied + ' ' + target, percent: 100 })
-            return
-          }
-          if (action === 'copyTo') {
-            const destination = await ask('input', L.copyToPrompt, joinPath(currentDir, name))
-            if (destination === null || destination === '') return
-            setTransfer({ label: L.working + ' ' + name, percent: 0 })
-            await execRemote(alias, 'cp -a -- ' + shQuote(target) + ' ' + shQuote(destination))
-            reloadDir(parentPath(destination))
-            setTransfer({ label: L.done, percent: 100 })
-            return
-          }
-          if (action === 'rename') {
-            const next = await ask('input', L.renamePrompt, name)
-            if (next === null || next === '' || next === name) return
-            setTransfer({ label: L.working + ' ' + name, percent: 0 })
-            await execRemote(alias, 'mv -- ' + shQuote(target) + ' ' + shQuote(joinPath(parentPath(target), next)))
-            reloadDir(parentPath(target))
-            setTransfer({ label: L.done, percent: 100 })
-            return
-          }
-          if (action === 'remove') {
-            const approved = await ask('confirm', L.deleteConfirm + '\n\n' + target, '', true)
-            if (approved !== true) return
-            setTransfer({ label: L.working + ' ' + name, percent: 0 })
-            await execRemote(alias, 'rm -rf -- ' + shQuote(target))
-            if (entry.type === 'dir') {
-              setListing((current) => {
-                const next = { ...current }
-                for (const key of Object.keys(next)) {
-                  if (key === target || key.indexOf(target + '/') === 0) delete next[key]
-                }
-                return next
-              })
-            }
-            reloadDir(parentPath(target))
-            setTransfer({ label: L.done, percent: 100 })
-            return
-          }
-          if (action === 'mkdir' || action === 'touch') {
-            const label = action === 'mkdir' ? L.mkdirPrompt : L.touchPrompt
-            const child = await ask('input', label, '')
-            if (child === null || child === '') return
-            setTransfer({ label: L.working + ' ' + child, percent: 0 })
-            const full = joinPath(parent, child)
-            await execRemote(alias, action === 'mkdir' ? 'mkdir -p -- ' + shQuote(full) : 'touch -- ' + shQuote(full))
-            reloadDir(parent)
-            setTransfer({ label: L.done, percent: 100 })
-            return
-          }
-          if (action === 'uploadHere') {
-            pickUpload(parent)
-            return
-          }
-          if (action === 'openInTerminal') {
-            props.onRunText('cd ' + shQuote(target))
-            return
-          }
-          if (action === 'refreshHere') {
-            reloadDir(parent)
-            return
-          }
-        } catch (failure) {
-          report(failure)
-        }
-      }
-
-      /** Open the context menu at the pointer; `entry` undefined means background. */
-      const openMenu = (event, entry) => {
-        event.preventDefault()
-        event.stopPropagation()
-        setMenu({ x: event.clientX, y: event.clientY, entry })
+        const message = failure && failure.message ? failure.message : String(failure)
+        setTransfer({
+          label: message === 'WALK_LIMIT' ? L.walkLimit : message,
+          percent: 0,
+          phase: 'error',
+        })
       }
 
       /** Ask for one line of text (or a confirmation) in an in-app modal. */
@@ -835,6 +992,269 @@ window.__ModuleLoader__.load({
         const current = dialog
         setDialog(undefined)
         if (current !== undefined) current.resolve(value)
+      }
+
+      // ------------------------------------------------------- selection
+
+      /** Toggle or extend the selection for one row, honouring modifiers. */
+      const selectRow = (row, event) => {
+        const rowsNow = visibleRef.current
+        if (event.ctrlKey || event.metaKey) {
+          setSelection((current) => current.indexOf(row.path) >= 0
+            ? current.filter((path) => path !== row.path)
+            : current.concat([row.path]))
+          anchorRef.current = row.path
+          return
+        }
+        if (event.shiftKey && anchorRef.current !== '') {
+          const from = rowsNow.findIndex((candidate) => candidate.path === anchorRef.current)
+          const to = rowsNow.findIndex((candidate) => candidate.path === row.path)
+          if (from >= 0 && to >= 0) {
+            const [start, end] = from <= to ? [from, to] : [to, from]
+            setSelection(rowsNow.slice(start, end + 1).map((candidate) => candidate.path))
+            return
+          }
+        }
+        setSelection([row.path])
+        anchorRef.current = row.path
+      }
+
+      /** Selected rows that still exist in the rendered tree. */
+      const selectedRows = () => {
+        const byPath = new Map(visibleRef.current.map((row) => [row.path, row]))
+        return selection.map((path) => byPath.get(path)).filter((row) => row !== undefined)
+      }
+
+      /** Drop a selected row that sits inside another selected directory. */
+      const normalizedRows = (rows) => {
+        const sorted = rows.slice().sort((a, b) => a.path.length - b.path.length)
+        const kept = []
+        for (const row of sorted) {
+          if (kept.some((parent) => row.path === parent.path || row.path.indexOf(parent.path + '/') === 0)) continue
+          kept.push(row)
+        }
+        return kept
+      }
+
+      // ------------------------------------------------------- download
+
+      /** Download one entry: a file as-is, a directory as a tar.gz. */
+      const handleDownload = async (entry) => {
+        const name = entry.name
+        if (entry.type === 'dir' && entry.path === '/') {
+          setTransfer({ label: L.rootDenied, percent: 0, phase: 'error' })
+          return
+        }
+        const progress = (update) => {
+          setTransfer({ label: L.downloading + ' ' + name, percent: Math.round(update.percent || 0), phase: 'streaming' })
+        }
+        setTransfer({ label: L.downloading + ' ' + name, percent: 0, phase: 'streaming' })
+        try {
+          if (entry.type === 'dir') {
+            setTransfer({ label: L.packing + ' ' + name, percent: 0, phase: 'preparing' })
+            const packed = await downloadDirectory(alias, entry.path, progress)
+            setTransfer({ label: L.downloadDone + ' → ' + packed.filename, percent: 100, phase: 'done' })
+          } else {
+            const result = await withAsciiPath(alias, entry.path, (served) => downloadFile(alias, served, progress, entry.name))
+            setTransfer({ label: L.downloadDone + ' → ' + result.filename, percent: 100, phase: 'done' })
+          }
+        } catch (failure) {
+          report(failure)
+        }
+      }
+
+      /** Build one ZIP in the browser from every selected file. */
+      const downloadZip = async (rows) => {
+        const roots = normalizedRows(rows).map((row) => ({ path: row.path, rel: row.name, type: row.type, size: row.size }))
+        const name = roots.length === 1 && roots[0].type === 'dir'
+          ? roots[0].rel + '.zip'
+          : 'ssh-files-' + new Date().toISOString().replace(/[:.]/g, '-') + '.zip'
+        setTransfer({ label: L.preparing, percent: 0, phase: 'preparing' })
+        try {
+          const walked = await collectRemoteFiles(alias, roots, (tick) => {
+            setTransfer({ label: L.preparing + ' · ' + tick.files + ' ' + L.filesCount, percent: 0, phase: 'preparing' })
+          })
+          if (walked.files.length === 0) {
+            setTransfer({ label: L.emptySelection, percent: 0, phase: 'error' })
+            return
+          }
+          if (walked.totalBytes > ARCHIVE_LIMIT_BYTES) {
+            setTransfer({ label: L.tooLarge, percent: 0, phase: 'error' })
+            return
+          }
+          const zip = new ZipWriter()
+          let done = 0
+          for (let index = 0; index < walked.files.length; index++) {
+            const file = walked.files[index]
+            const percent = walked.totalBytes > 0 ? Math.round((done / walked.totalBytes) * 100) : 0
+            setTransfer({
+              label: L.pulling + ' ' + baseName(file.remote) + ' (' + (index + 1) + '/' + walked.files.length + ')',
+              percent,
+              phase: 'streaming',
+            })
+            const bytes = await withAsciiPath(alias, file.remote, (served) => fetchRemoteFile(alias, served))
+            zip.add(file.rel, bytes)
+            done += bytes.length
+          }
+          saveBlob(zip.finish(), name)
+          setTransfer({ label: L.downloadDone + ' → ' + name, percent: 100, phase: 'done' })
+        } catch (failure) {
+          report(failure)
+        }
+      }
+
+      /** Write every selected entry into a folder the user picks. */
+      const downloadTree = async (rows) => {
+        if (typeof window.showDirectoryPicker !== 'function') {
+          setTransfer({ label: L.noDirectoryPicker, percent: 0, phase: 'error' })
+          return
+        }
+        let root
+        try {
+          root = await window.showDirectoryPicker({ mode: 'readwrite' })
+        } catch (failure) {
+          if (isCancelled(failure)) {
+            setTransfer({ label: L.downloadCancel, percent: 0, phase: 'idle' })
+            return
+          }
+          report(failure)
+          return
+        }
+        const picked = normalizedRows(rows)
+        const roots = picked.map((row) => ({ path: row.path, rel: row.name, type: row.type, size: row.size }))
+        setTransfer({ label: L.preparing, percent: 0, phase: 'preparing' })
+        try {
+          const walked = await collectRemoteFiles(alias, roots, (tick) => {
+            setTransfer({ label: L.preparing + ' · ' + tick.files + ' ' + L.filesCount, percent: 0, phase: 'preparing' })
+          })
+          let done = 0
+          for (let index = 0; index < walked.files.length; index++) {
+            const file = walked.files[index]
+            const percent = walked.totalBytes > 0 ? Math.round((done / walked.totalBytes) * 100) : 0
+            setTransfer({
+              label: L.pulling + ' ' + baseName(file.remote) + ' (' + (index + 1) + '/' + walked.files.length + ')',
+              percent,
+              phase: 'streaming',
+            })
+            const segments = file.rel.split('/')
+            let handle = root
+            for (const segment of segments.slice(0, -1)) handle = await handle.getDirectoryHandle(segment, { create: true })
+            const target = await handle.getFileHandle(segments[segments.length - 1], { create: true })
+            const writable = await target.createWritable()
+            await withAsciiPath(alias, file.remote, async (served) => {
+              const url = API.download + '?alias=' + encodeURIComponent(alias) + '&remotePath=' + encodeURIComponent(served)
+              const response = await fetch(url, { credentials: 'same-origin' })
+              if (!response.ok || response.body === null) throw new Error('HTTP ' + response.status)
+              const reader = response.body.getReader()
+              for (;;) {
+                const chunk = await reader.read()
+                if (chunk.done) break
+                await writable.write(chunk.value)
+                done += chunk.value.length
+              }
+            })
+            await writable.close()
+          }
+          setTransfer({ label: L.downloadDone + ' → ' + root.name, percent: 100, phase: 'done' })
+        } catch (failure) {
+          report(failure)
+        }
+      }
+
+      // --------------------------------------------------------- actions
+
+      /** Run one context-menu action against the resolved rows. */
+      const runAction = async (action, rows) => {
+        setMenu(undefined)
+        const single = rows.length === 1 ? rows[0] : undefined
+        try {
+          if (action === 'download') { await handleDownload(single); return }
+          if (action === 'downloadZip') { await downloadZip(rows); return }
+          if (action === 'downloadTree') { await downloadTree(rows); return }
+          if (action === 'downloadTar') { await handleDownload(rows[0]); return }
+          if (action === 'copyPath') {
+            const text = rows.map((row) => row.path).join('\n')
+            try { await navigator.clipboard.writeText(text) } catch { /* clipboard may be blocked */ }
+            setTransfer({ label: L.copied + ' ' + rows.length + ' ' + L.items, percent: 100, phase: 'done' })
+            return
+          }
+          if (action === 'remove') {
+            const label = rows.length === 1 ? rows[0].path : rows.length + ' ' + L.items
+            const approved = await ask('confirm', L.deleteConfirm + '\n\n' + label, '', true)
+            if (approved !== true) return
+            for (const row of rows) {
+              setTransfer({ label: L.working + ' ' + row.name, percent: 0, phase: 'preparing' })
+              await execRemote(alias, 'rm -rf -- ' + shQuote(row.path))
+            }
+            const dirs = new Set(rows.map((row) => parentPath(row.path)))
+            for (const dir of dirs) reloadDir(dir)
+            setSelection([])
+            setTransfer({ label: L.done, percent: 100, phase: 'done' })
+            return
+          }
+          if (action === 'copyTo') {
+            const destination = await ask('input', L.copyToPrompt, joinPath(currentDir, single.name))
+            if (destination === null || destination === '') return
+            setTransfer({ label: L.working + ' ' + single.name, percent: 0, phase: 'preparing' })
+            await execRemote(alias, 'cp -a -- ' + shQuote(single.path) + ' ' + shQuote(destination))
+            reloadDir(parentPath(destination))
+            setTransfer({ label: L.done, percent: 100, phase: 'done' })
+            return
+          }
+          if (action === 'rename') {
+            const next = await ask('input', L.renamePrompt, single.name)
+            if (next === null || next === '' || next === single.name) return
+            setTransfer({ label: L.working + ' ' + single.name, percent: 0, phase: 'preparing' })
+            await execRemote(alias, 'mv -- ' + shQuote(single.path) + ' ' + shQuote(joinPath(parentPath(single.path), next)))
+            reloadDir(parentPath(single.path))
+            setTransfer({ label: L.done, percent: 100, phase: 'done' })
+            return
+          }
+          if (action === 'mkdir' || action === 'touch') {
+            const dir = single === undefined ? currentDir : (single.type === 'dir' ? single.path : parentPath(single.path))
+            const label = action === 'mkdir' ? L.mkdirPrompt : L.touchPrompt
+            const child = await ask('input', label, '')
+            if (child === null || child === '') return
+            setTransfer({ label: L.working + ' ' + child, percent: 0, phase: 'preparing' })
+            const full = joinPath(dir, child)
+            await execRemote(alias, action === 'mkdir' ? 'mkdir -p -- ' + shQuote(full) : 'touch -- ' + shQuote(full))
+            reloadDir(dir)
+            setTransfer({ label: L.done, percent: 100, phase: 'done' })
+            return
+          }
+          if (action === 'uploadHere') {
+            pickUpload(single !== undefined && single.type === 'dir' ? single.path : currentDir)
+            return
+          }
+          if (action === 'openInTerminal') {
+            props.onRunText('cd ' + shQuote(single.path))
+            return
+          }
+          if (action === 'refreshHere') {
+            reloadDir(single !== undefined && single.type === 'dir' ? single.path : currentDir)
+            return
+          }
+        } catch (failure) {
+          report(failure)
+        }
+      }
+
+      /** Open the context menu at the pointer for a row set (empty = background). */
+      const openMenu = (event, row) => {
+        event.preventDefault()
+        event.stopPropagation()
+        let rows = []
+        if (row !== undefined) {
+          if (selection.indexOf(row.path) >= 0) {
+            rows = normalizedRows(selectedRows())
+          } else {
+            setSelection([row.path])
+            anchorRef.current = row.path
+            rows = [row]
+          }
+          setCurrentDir(row.type === 'dir' ? row.path : parentPath(row.path))
+        }
+        setMenu({ x: event.clientX, y: event.clientY, rows })
       }
 
       // Any press outside the menu, or Escape, dismisses it.
@@ -850,47 +1270,50 @@ window.__ModuleLoader__.load({
         }
       }, [menu])
 
-      /** The menu's rows for the current target (undefined = tree background). */
+      /** The menu's rows for the current target. */
       const menuItems = () => {
         if (menu === undefined) return []
-        const entry = menu.entry
-        if (entry === undefined) {
+        const rows = menu.rows
+        if (rows.length === 0) {
           const background = { path: currentDir, name: baseName(currentDir), type: 'dir' }
           return [
-            { label: L.newFile, run: () => runAction('touch', background) },
-            { label: L.newFolder, run: () => runAction('mkdir', background) },
-            { label: L.uploadHere, run: () => runAction('uploadHere', background) },
-            { label: L.refreshHere, run: () => runAction('refreshHere', background) },
+            { label: L.newFile, run: () => runAction('touch', [background]) },
+            { label: L.newFolder, run: () => runAction('mkdir', [background]) },
+            { label: L.uploadHere, run: () => runAction('uploadHere', [background]) },
+            { label: L.refreshHere, run: () => runAction('refreshHere', [background]) },
           ]
         }
-        if (entry.type === 'dir') {
-          return [
-            { label: L.downloadDir, run: () => runAction('download', entry) },
-            { label: L.openInTerminal, run: () => runAction('openInTerminal', entry) },
-            { label: L.newFile, run: () => runAction('touch', entry) },
-            { label: L.newFolder, run: () => runAction('mkdir', entry) },
-            { label: L.uploadHere, run: () => runAction('uploadHere', entry) },
-            { label: L.copyPath, run: () => runAction('copyPath', entry) },
-            { label: L.copyTo, run: () => runAction('copyTo', entry) },
-            { label: L.rename, run: () => runAction('rename', entry) },
-            { label: L.remove, run: () => runAction('remove', entry) },
-            { label: L.refreshHere, run: () => runAction('refreshHere', entry) },
-          ]
+        const single = rows.length === 1 ? rows[0] : undefined
+        const items = []
+        if (single !== undefined && single.type === 'file') {
+          items.push({ label: L.download, run: () => runAction('download', rows) })
         }
-        return [
-          { label: L.download, run: () => runAction('download', entry) },
-          { label: L.copyPath, run: () => runAction('copyPath', entry) },
-          { label: L.copyTo, run: () => runAction('copyTo', entry) },
-          { label: L.rename, run: () => runAction('rename', entry) },
-          { label: L.remove, run: () => runAction('remove', entry) },
-        ]
+        items.push({ label: L.downloadZip, run: () => runAction('downloadZip', rows) })
+        items.push({ label: L.downloadTree, run: () => runAction('downloadTree', rows) })
+        if (single !== undefined && single.type === 'dir') {
+          items.push({ label: L.downloadTar, run: () => runAction('downloadTar', rows) })
+          items.push({ label: L.openInTerminal, run: () => runAction('openInTerminal', rows) })
+          items.push({ label: L.newFile, run: () => runAction('touch', rows) })
+          items.push({ label: L.newFolder, run: () => runAction('mkdir', rows) })
+          items.push({ label: L.uploadHere, run: () => runAction('uploadHere', rows) })
+        }
+        items.push({ label: L.copyPath, run: () => runAction('copyPath', rows) })
+        if (single !== undefined) {
+          items.push({ label: L.copyTo, run: () => runAction('copyTo', rows) })
+          items.push({ label: L.rename, run: () => runAction('rename', rows) })
+        }
+        items.push({ label: L.remove, run: () => runAction('remove', rows) })
+        if (single !== undefined && single.type === 'dir') {
+          items.push({ label: L.refreshHere, run: () => runAction('refreshHere', rows) })
+        }
+        return items
       }
 
       /** The floating menu, clamped inside the viewport. */
       const renderMenu = () => {
         const items = menuItems()
         if (menu === undefined || items.length === 0) return null
-        const width = 200
+        const width = 230
         const height = items.length * 26 + 10
         const left = Math.max(4, Math.min(menu.x, window.innerWidth - width - 8))
         const top = Math.max(4, Math.min(menu.y, window.innerHeight - height - 8))
@@ -916,55 +1339,40 @@ window.__ModuleLoader__.load({
         }, item.label)))
       }
 
+      // ---------------------------------------------------------- render
 
-      const renderLevel = (path, depth) => {
+      const rows = []
+      const walkRender = (path, depth) => {
         const entries = listing[path]
-        if (!entries) return null
-        if (entries.length === 0 && depth === 0) {
-          return [h('div', { key: 'empty', style: { ...styles.row, color: colors.tertiary, paddingLeft: '18px' } }, L.empty)]
-        }
-        return entries.map((entry) => {
-          const name = String(entry.name)
-          const full = joinPath(path, name)
+        if (!entries) return
+        for (const entry of entries) {
+          const full = joinPath(path, entry.name)
           const isDir = entry.type === 'dir'
-          const isOpen = expanded[full] === true
-          const isSelected = selected === full
-          return h(React.Fragment, { key: full },
-            h('div', {
-              style: {
-                ...styles.row,
-                paddingLeft: (10 + depth * 12) + 'px',
-                background: isSelected ? colors.hover : 'transparent',
-              },
-              title: full,
-              onClick: () => {
-                setCurrentDir(isDir ? full : parentPath(full))
-                if (isDir) toggle(full)
-                else setSelected(full)
-              },
-              onDoubleClick: () => { if (!isDir) props.onInsertPath(full) },
-              onContextMenu: (event) => {
-                setCurrentDir(isDir ? full : parentPath(full))
-                setSelected(full)
-                openMenu(event, { path: full, name, type: isDir ? 'dir' : 'file' })
-              },
-            },
-              h('span', { style: styles.caret }, isDir ? (isOpen ? '▾' : '▸') : '·'),
-              h('span', { style: styles.name }, name + (isDir ? '/' : '')),
-              isDir ? null : h('span', { style: styles.size }, formatSize(entry.size)),
-              isDir ? null : h('button', {
-                style: { ...styles.button, padding: '0 4px', fontSize: '10px', marginLeft: '4px', lineHeight: 1.2 },
-                title: L.download + ' ' + name,
-                onClick: (event) => {
-                  event.stopPropagation()
-                  handleDownload({ path: full, name, type: 'file' })
-                },
-              }, '⇩'),
-            ),
-            isDir && isOpen ? renderLevel(full, depth + 1) : null,
-          )
-        })
+          rows.push({ path: full, name: String(entry.name), type: isDir ? 'dir' : 'file', depth, size: entry.size })
+          if (isDir && expanded[full] === true) walkRender(full, depth + 1)
+        }
       }
+      walkRender('/', 0)
+      visibleRef.current = rows
+
+      const selectedSet = new Set(selection)
+      const transferBar = transfer === undefined
+        ? null
+        : h('div', { style: { padding: '4px 0 0' } },
+          h(ProgressBar, {
+            percent: transfer.percent || 0,
+            indeterminate: transfer.phase === 'preparing',
+            error: transfer.phase === 'error',
+          }),
+          h('div', {
+            style: {
+              padding: '0 10px 4px', fontSize: '10px',
+              color: transfer.phase === 'error' ? 'var(--dsw-alias-state-error-primary, #e5534b)' : colors.tertiary,
+              overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+            },
+            title: transfer.label,
+          }, transfer.label + (transfer.percent > 0 && transfer.percent < 100 ? ' ' + transfer.percent + '%' : '')),
+        )
 
       return h('div', {
         style: { ...styles.tree, width: props.width + 'px' },
@@ -972,6 +1380,7 @@ window.__ModuleLoader__.load({
       },
         h('div', { style: styles.treeHead },
           h('span', { style: { overflow: 'hidden', textOverflow: 'ellipsis', flex: '1 1 auto' }, title: currentDir }, L.files),
+          selection.length > 0 ? h('span', { style: { color: colors.secondary } }, selection.length + ' ' + L.selected) : null,
           h('button', {
             style: { ...styles.button, padding: '0 6px', fontSize: '11px' },
             title: L.upload + ' → ' + currentDir,
@@ -996,12 +1405,51 @@ window.__ModuleLoader__.load({
             },
           }),
         ),
-        transfer === undefined ? null : h('div', {
-          style: { ...styles.hint, borderTop: 'none', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
-          title: transfer.label,
-        }, transfer.label + (transfer.percent > 0 && transfer.percent < 100 ? ' ' + transfer.percent + '%' : '')),
+        transferBar,
         error === '' ? null : h('div', { style: { padding: '6px 8px', fontSize: '11px', color: 'var(--dsw-alias-state-error-primary, #e5534b)' } }, error),
-        alias === '' ? null : renderLevel('/', 0),
+        alias === '' ? null : (rows.length === 0 && listing['/'] !== undefined
+          ? [h('div', { key: 'empty', style: { ...styles.row, color: colors.tertiary, paddingLeft: '18px' } }, L.empty)]
+          : rows.map((row) => {
+            const isDir = row.type === 'dir'
+            const isOpen = expanded[row.path] === true
+            const isSelected = selectedSet.has(row.path)
+            return h('div', {
+              key: row.path,
+              style: {
+                ...styles.row,
+                paddingLeft: (10 + row.depth * 12) + 'px',
+                background: isSelected ? colors.hover : 'transparent',
+              },
+              title: row.path,
+              onClick: (event) => selectRow(row, event),
+              onDoubleClick: () => {
+                if (isDir) toggle(row.path)
+                else props.onInsertPath(row.path)
+              },
+              onContextMenu: (event) => openMenu(event, row),
+            },
+              h('span', {
+                style: { ...styles.caret, cursor: isDir ? 'pointer' : 'default' },
+                onClick: (event) => {
+                  if (!isDir) return
+                  event.stopPropagation()
+                  toggle(row.path)
+                },
+              }, isDir ? (isOpen ? '▾' : '▸') : '·'),
+              h('span', { style: styles.name }, row.name + (isDir ? '/' : '')),
+              isDir ? null : h('span', { style: styles.size }, formatSize(row.size)),
+              isDir ? null : h('button', {
+                style: { ...styles.button, padding: '0 4px', fontSize: '10px', marginLeft: '4px', lineHeight: 1.2 },
+                title: L.download + ' ' + row.name,
+                onClick: (event) => {
+                  event.stopPropagation()
+                  setSelection([row.path])
+                  anchorRef.current = row.path
+                  handleDownload(row)
+                },
+              }, '⇩'),
+            )
+          })),
         h('div', { style: styles.hint }, L.insertHint),
         renderMenu(),
         dialog === undefined ? null : h(Dialog, { ...dialog, onResolve: resolveDialog }),

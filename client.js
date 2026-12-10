@@ -1023,9 +1023,10 @@ window.__ModuleLoader__.load({
         memTotal: mem[1] || 0,
         swapUsed: swap[0] || 0,
         swapTotal: swap[1] || 0,
-        diskUsed: disk[0] || 0,
-        diskTotal: disk[1] || 0,
-        diskPct: disk[2] || 0,
+        // `df -P` reports 1024-byte blocks, not bytes.
+        diskUsed: (disk[0] || 0) * 1024,
+        diskTotal: (disk[1] || 0) * 1024,
+        diskPct: disk[1] > 0 ? Math.round(((disk[0] || 0) / disk[1]) * 100) : 0,
         ip: out.ip || '',
         statBusy: stat[0] || 0,
         statTotal: stat[1] || 0,
@@ -1257,6 +1258,7 @@ window.__ModuleLoader__.load({
         let alive = true
         setDetailLoading(true)
         setDetailError('')
+        setDetailEntries(undefined)
         listRemote(alias, detailDir).then((entries) => {
           if (!alive) return
           const sorted = entries.slice().sort((a, b) => {

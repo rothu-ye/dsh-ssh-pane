@@ -1112,13 +1112,17 @@ window.__ModuleLoader__.load({
 
     /** The gear the tree header shows at its far left. */
     function gearIcon() {
-      return h('svg', { width: 14, height: 14, viewBox: '0 0 16 16', 'aria-hidden': 'true', style: { display: 'block' } },
-        h('circle', { cx: 8, cy: 8, r: 3.1, fill: 'none', stroke: 'currentColor', strokeWidth: 1.2 }),
-        h('circle', { cx: 8, cy: 8, r: 1.05, fill: 'currentColor' }),
+      return h('svg', {
+        width: 14, height: 14, viewBox: '0 0 24 24', 'aria-hidden': 'true',
+        style: { display: 'block' },
+        fill: 'none', stroke: 'currentColor', strokeWidth: 2,
+        strokeLinecap: 'round', strokeLinejoin: 'round',
+      },
+        h('circle', { cx: 12, cy: 12, r: 3 }),
         h('path', {
-          d: 'M8 1.6v1.9M8 12.5v1.9M1.6 8h1.9M12.5 8h1.9M3.5 3.5l1.3 1.3M11.2 11.2l1.3 1.3M12.5 3.5l-1.3 1.3M4.8 11.2l-1.3 1.3',
-          fill: 'none', stroke: 'currentColor', strokeWidth: 1.1, strokeLinecap: 'round',
-        }))
+          d: 'M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09a1.65 1.65 0 0 0-1.08-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09a1.65 1.65 0 0 0 1.51-1.08 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z',
+        }),
+      )
     }
 
     // ------------------------------------------------------- host status
@@ -2406,6 +2410,7 @@ window.__ModuleLoader__.load({
       const [authAsk, setAuthAsk] = React.useState(undefined)
       const [settings, setSettings] = React.useState(loadSettings)
       const [settingsDraft, setSettingsDraft] = React.useState(undefined)
+      const [settingsSnapshot, setSettingsSnapshot] = React.useState(undefined)
       // The terminal effect reads the latest sizes without restarting the PTY.
       const settingsRef = React.useRef(settings)
       settingsRef.current = settings
@@ -2607,6 +2612,17 @@ window.__ModuleLoader__.load({
 
       const hostOptions = hosts.map((host) => h('option', { key: host.alias, value: host.alias }, host.alias))
 
+      // The dialog previews live: the snapshot restores the old values on cancel.
+      const openSettings = () => {
+        setSettingsSnapshot({ ...settings })
+        setSettingsDraft({ ...settings })
+      }
+      const closeSettings = () => {
+        if (settingsSnapshot !== undefined) setSettings(settingsSnapshot)
+        setSettingsSnapshot(undefined)
+        setSettingsDraft(undefined)
+      }
+
       const hostEntry = hosts.find((host) => host.alias === alias) || {}
       const hostUser = typeof hostEntry.user === 'string' ? hostEntry.user : ''
       const hostAddr = typeof hostEntry.host === 'string' && hostEntry.host !== '' ? hostEntry.host : alias
@@ -2646,7 +2662,7 @@ window.__ModuleLoader__.load({
             user: hostUser,
             width: treeWidth,
             settings,
-            onOpenSettings: () => setSettingsDraft({ ...settings }),
+            onOpenSettings: openSettings,
             onInsertPath: insertPath,
             onRunText: runText,
           }),
@@ -2670,11 +2686,15 @@ window.__ModuleLoader__.load({
         }),
         settingsDraft === undefined ? null : h(SettingsDialog, {
           draft: settingsDraft,
-          onChange: setSettingsDraft,
-          onCancel: () => setSettingsDraft(undefined),
+          onChange: (next) => {
+            setSettingsDraft(next)
+            setSettings(next)
+          },
+          onCancel: closeSettings,
           onSave: (next) => {
             setSettings(next)
             saveSettings(next)
+            setSettingsSnapshot(undefined)
             setSettingsDraft(undefined)
           },
         }),

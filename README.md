@@ -104,7 +104,9 @@ dsh plugin --profile desktop add link:$(pwd)/dsh-ssh-pane
 | 状态栏字体 | 10–18 px | 分段数值 |
 | 显示状态栏 | 开/关 | 隐藏后终端占满剩余高度 |
 
-- 有「恢复默认」按钮；「保存」写入 `localStorage`（键名 `dsh-ssh-pane:settings`），刷新页面后保留
+- **实时预览**：拖动滑块时界面立刻跟着变，不用先保存；「取消」或点击遮罩会**回滚**到打开弹窗时的值
+- 「恢复默认」把五项尺寸和开关还原成出厂值（同样是即时预览，保存后才落盘）
+- 「保存」写入 `localStorage`（键名 `dsh-ssh-pane:settings`），刷新页面后保留
 - 终端字号改动不会重建 PTY，只更新 xterm 选项并重新 fit
 
 ### 右键菜单

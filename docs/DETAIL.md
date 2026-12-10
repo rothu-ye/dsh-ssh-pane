@@ -75,7 +75,8 @@ dsh-ssh 自己只注册了两个座位：左侧导航的一行，和中央区域
 | `statusBar` 是否显示 | 开 | — | 关闭后不渲染 `HostStatus`，终端占满高度 |
 
 - 设置存在 `localStorage['dsh-ssh-pane:settings']`，读取时逐字段校验，损坏或缺失回落默认值
-- 「恢复默认」把草稿重置为 `DEFAULT_SETTINGS`；「保存」才写入并持久化，「取消」丢弃草稿
+- **实时预览**：`onChange` 同时更新草稿与生效值，拖动滑块界面立刻变化；打开弹窗时对当前值拍快照，「取消」或点遮罩时回滚到快照
+- 「恢复默认」把草稿与生效值都重置为 `DEFAULT_SETTINGS`（仍可取消回滚）；「保存」才写 `localStorage`
 - 弹窗是应用内自绘（Electron 没有 `window.prompt`/`confirm`），遮罩点击与取消等价
 
 ## 权限不足的提示

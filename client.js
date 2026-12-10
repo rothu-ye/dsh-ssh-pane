@@ -1148,6 +1148,7 @@ window.__ModuleLoader__.load({
       const [info, setInfo] = React.useState(undefined)
       const [failure, setFailure] = React.useState('')
       const [hover, setHover] = React.useState('')
+      const [anchor, setAnchor] = React.useState(undefined)
       const previousRef = React.useRef(undefined)
       const netRef = React.useRef(undefined)
 
@@ -1226,7 +1227,7 @@ window.__ModuleLoader__.load({
           const addresses = data.ipsByUser[entry.user]
           rows.push([
             entry.user,
-            String(entry.count) + (addresses === undefined ? '' : '  ·  ' + addresses.join(', ')),
+            String(entry.count) + (addresses === undefined ? '' : '  ·  (' + addresses.join(', ') + ')'),
           ])
         }
         const rest = data.procsByUser.slice(8)
@@ -1303,6 +1304,50 @@ window.__ModuleLoader__.load({
         ? 'var(--dsw-alias-state-error-primary, #e5534b)'
         : (known ? 'var(--dsw-alias-state-success-primary, #3ba55d)' : 'var(--dsw-alias-label-tertiary, #6b7280)')
 
+      /** Show one segment's panel, anchored so it always fits the viewport. */
+      const showPanel = (event, key) => {
+        const rect = event.currentTarget.getBoundingClientRect()
+        const width = 260
+        const left = Math.max(8, Math.min(rect.left, window.innerWidth - width - 8))
+        const roomAbove = rect.top - 12
+        const roomBelow = window.innerHeight - rect.bottom - 12
+        const placeAbove = roomAbove >= 180 || roomAbove >= roomBelow
+        setAnchor({
+          key,
+          left,
+          width,
+          placeAbove,
+          offset: placeAbove ? window.innerHeight - rect.top + 6 : rect.bottom + 6,
+          maxHeight: Math.max(120, Math.floor(placeAbove ? roomAbove : roomBelow)),
+        })
+        setHover(key)
+      }
+
+      /** The one hover panel, positioned fixed so no ancestor can clip it. */
+      const renderPanel = () => {
+        if (hover === '' || anchor === undefined || anchor.key !== hover) return null
+        const segment = segments.find((candidate) => candidate.key === anchor.key)
+        if (segment === undefined) return null
+        return h('div', {
+          style: {
+            position: 'fixed', zIndex: 120, left: anchor.left + 'px', width: anchor.width + 'px',
+            ...(anchor.placeAbove === true ? { bottom: anchor.offset + 'px' } : { top: anchor.offset + 'px' }),
+            maxHeight: anchor.maxHeight + 'px', overflowY: 'auto',
+            padding: '8px 10px', borderRadius: '8px',
+            background: 'var(--dsw-alias-bg-layer-2, #16181d)', border: '1px solid ' + colors.border,
+            boxShadow: '0 10px 28px rgba(0, 0, 0, 0.38)',
+            display: 'grid', gridTemplateColumns: 'auto minmax(0, 1fr)', gap: '3px 12px',
+            fontSize: '11px', color: 'var(--dsw-alias-label-secondary, #8b929c)', pointerEvents: 'none',
+          },
+        }, segment.rows.map(([key, value], index) => [
+          h('span', { key: 'k' + index, style: { color: 'var(--dsw-alias-label-tertiary, #6b7280)', whiteSpace: 'nowrap' } }, key),
+          h('span', {
+            key: 'v' + index,
+            style: { color: 'var(--dsw-alias-label-primary, #e6e8eb)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
+          }, value),
+        ]))
+      }
+
       return h('div', {
         style: {
           flex: '0 0 auto', display: 'flex', alignItems: 'stretch',
@@ -1319,26 +1364,14 @@ window.__ModuleLoader__.load({
         }, h('span', { style: { width: '6px', height: '6px', borderRadius: '50%', background: dotColor } })),
         segments.map((segment) => h('div', {
           key: segment.key,
-          style: { position: 'relative', display: 'flex', alignItems: 'center', gap: '6px', padding: '4px 10px', flex: 'none', cursor: 'default' },
-          onMouseEnter: () => setHover(segment.key),
-          onMouseLeave: () => setHover(''),
+          style: { display: 'flex', alignItems: 'center', gap: '6px', padding: '4px 10px', flex: 'none', cursor: 'default' },
+          onMouseEnter: (event) => showPanel(event, segment.key),
+          onMouseLeave: () => { setHover(''); setAnchor(undefined) },
         },
           h('span', { style: { color: 'var(--dsw-alias-label-tertiary, #6b7280)', flex: 'none' } }, STATUS_ICONS[segment.icon]('currentColor')),
           h('span', { style: { color: segment.color, fontFamily: 'var(--ds-font-family-code, monospace)' } }, segment.value),
-          hover === segment.key ? h('div', {
-            style: {
-              position: 'absolute', zIndex: 95, left: '0', bottom: '100%', marginBottom: '6px',
-              minWidth: '230px', padding: '8px 10px', borderRadius: '8px',
-              background: 'var(--dsw-alias-bg-layer-2, #16181d)', border: '1px solid ' + colors.border,
-              boxShadow: '0 10px 28px rgba(0, 0, 0, 0.38)',
-              display: 'grid', gridTemplateColumns: 'auto 1fr', gap: '3px 12px',
-              fontSize: '11px', color: 'var(--dsw-alias-label-secondary, #8b929c)', pointerEvents: 'none',
-            },
-          }, segment.rows.map(([key, value], index) => [
-            h('span', { key: 'k' + index, style: { color: 'var(--dsw-alias-label-tertiary, #6b7280)' } }, key),
-            h('span', { key: 'v' + index, style: { color: 'var(--dsw-alias-label-primary, #e6e8eb)', overflow: 'hidden', textOverflow: 'ellipsis' } }, value),
-          ])) : null,
         )),
+        renderPanel(),
         failure === '' ? null : h('span', {
           style: { display: 'flex', alignItems: 'center', padding: '0 9px', color: 'var(--dsw-alias-state-error-primary, #e5534b)', overflow: 'hidden', textOverflow: 'ellipsis' },
           title: failure,

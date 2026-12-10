@@ -195,7 +195,17 @@ async function confirm(version) {
   }
 }
 
-const current = JSON.parse(readFileSync(PKG, 'utf8')).version
+/** Read the manifest, tolerating a byte-order mark some editors add. */
+function readPackage() {
+  return JSON.parse(readFileSync(PKG, 'utf8').replace(/^\uFEFF/, ''))
+}
+
+/** Write the manifest back as plain UTF-8 with two-space indentation. */
+function writePackage(pkg) {
+  writeFileSync(PKG, JSON.stringify(pkg, null, 2) + '\n')
+}
+
+const current = readPackage().version
 const target = nextVersion(current, requested)
 console.log('release :', NAME, current, '→', target, dry ? '(dry run)' : '')
 
@@ -207,9 +217,9 @@ if (dry) {
   process.exit(0)
 }
 
-const pkg = JSON.parse(readFileSync(PKG, 'utf8'))
+const pkg = readPackage()
 pkg.version = target
-writeFileSync(PKG, JSON.stringify(pkg, null, 2) + '\n')
+writePackage(pkg)
 
 checkSyntax()
 packAndVerify(target)

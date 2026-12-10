@@ -82,9 +82,10 @@ dsh plugin --profile desktop add link:$(pwd)/dsh-ssh-pane
 | ↑ 上传 | 当前速率、开机以来累计发送、统计范围 |
 | ↓ 下载 | 当前速率、开机以来累计接收、统计范围 |
 | ☺ 用户 | 账号、UID、主组、所属组 |
-| ≡ 进程 | 进程总数、运行中数量、1 分钟负载 |
+| ≡ 进程 | 进程总数、运行中（含线程）、登录会话数，以及**按用户排名的进程数**，每个用户后面跟着它登录会话的来源 IP |
 
-- 数据来自一条 `exec` 采样命令（`/proc/stat`、`/proc/loadavg`、`/proc/net/dev`、`/proc/meminfo`、`df`、`id`、`hostname`），走 dsh-ssh 的连接池
+- 数据来自一条 `exec` 采样命令（`/proc/stat`、`/proc/loadavg`、`/proc/net/dev`、`/proc/meminfo`、`df`、`ps`、`who`、`id`、`hostname`），走 dsh-ssh 的连接池
+- 进程段的总数用 `ps -e` 统计（与按用户的明细能对上）；`/proc/loadavg` 的第 4 字段是**含线程的任务数**，只用作"运行中"
 - CPU 使用率靠两次 `/proc/stat` 求差，**首次显示 `—`**
 - 上传/下载是**整机所有网卡**（排除 `lo`）的收发速率，不是这条 SSH 会话的流量；首次采样同样为 `—`
 - 采样往返约 1–3 秒，数值有滞后，用来判断"这台机器现在忙不忙"，不是秒级监控

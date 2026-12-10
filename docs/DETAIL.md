@@ -55,7 +55,7 @@ dsh-ssh 自己只注册了两个座位：左侧导航的一行，和中央区域
 | ↑ | 上传速率 | 速率、累计发送、统计范围 |
 | ↓ | 下载速率 | 速率、累计接收、统计范围 |
 | 用户 | 登录账号 | 账号、UID、主组、所属组 |
-| 进程 | 进程总数 | 总数、运行中、load 1m |
+| 进程 | 进程总数 | 总数、运行中（含线程）、登录会话数，按用户排名的进程数（前 8 名，附 `who` 给出的来源 IP），以及其余用户的汇总 |
 
 - 采样命令一次 `exec` 输出 `key=value` 行：`hostname`、`/etc/os-release`、`uname -r`、`nproc`、`/proc/loadavg`（负载与 running/total）、`/proc/uptime`、`free -b`、`df -P /`、`hostname -I`、`/proc/stat`、`/proc/net/dev`（排除 lo 的收发字节）、`id -u/-gn/-Gn`
 - CPU% = 两次 `/proc/stat` 的 busy/total 差值比；首帧无前值 → `—`

@@ -998,7 +998,11 @@ window.__ModuleLoader__.load({
       'uid=$(id -u 2>/dev/null)',
       'gname=$(id -gn 2>/dev/null)',
       'groups=$(id -Gn 2>/dev/null)',
-      'echo "host=$host"; echo "os=$os"; echo "kernel=$kernel"; echo "cpus=$cpus"; echo "load=$load"; echo "proc=$proc"; echo "up=$up"; echo "mem=$mem"; echo "swap=$swap"; echo "disk=$disk"; echo "ip=$ip"; echo "stat=$stat"; echo "net=$net"; echo "uid=$uid"; echo "gname=$gname"; echo "groups=$groups"',
+      'procs=$(ps -e --no-headers 2>/dev/null | wc -l)',
+      'pusers=$(ps -e -o user= 2>/dev/null | sort | uniq -c | sort -rn | head -12 | awk \'{printf "%s:%s,", $2, $1}\')',
+      'sess=$(who 2>/dev/null | wc -l)',
+      'ips=$(who 2>/dev/null | awk \'{u=$1; ip=$NF; gsub(/[()]/,"",ip); if (ip ~ /^[0-9]+\\.[0-9]+\\.[0-9]+\\.[0-9]+$/) printf "%s:%s,", u, ip}\')',
+      'echo "host=$host"; echo "os=$os"; echo "kernel=$kernel"; echo "cpus=$cpus"; echo "load=$load"; echo "proc=$proc"; echo "up=$up"; echo "mem=$mem"; echo "swap=$swap"; echo "disk=$disk"; echo "ip=$ip"; echo "stat=$stat"; echo "net=$net"; echo "uid=$uid"; echo "gname=$gname"; echo "groups=$groups"; echo "procs=$procs"; echo "pusers=$pusers"; echo "sess=$sess"; echo "ips=$ips"',
     ].join('; ')
 
     /** Parse the key=value lines the sampling command prints. */
@@ -1020,6 +1024,24 @@ window.__ModuleLoader__.load({
       const stat = nums(out.stat)
       const net = nums(out.net)
       const proc = String(out.proc || '').split('/')
+      // `user:count,` pairs, already sorted by count on the host.
+      const pairs = (value) => String(value === undefined ? '' : value)
+        .split(',')
+        .filter((chunk) => chunk.indexOf(':') > 0)
+        .map((chunk) => {
+          const at = chunk.indexOf(':')
+          return [chunk.slice(0, at).trim(), chunk.slice(at + 1).trim()]
+        })
+      const procsByUser = pairs(out.pusers)
+        .map(([user, count]) => ({ user, count: Number(count) || 0 }))
+        .filter((row) => row.user !== '' && row.count > 0)
+      // Several sessions of one account can arrive from different addresses.
+      const ipsByUser = {}
+      for (const [user, address] of pairs(out.ips)) {
+        if (user === '') continue
+        if (ipsByUser[user] === undefined) ipsByUser[user] = []
+        if (ipsByUser[user].indexOf(address) < 0) ipsByUser[user].push(address)
+      }
       return {
         host: out.host || '',
         os: out.os || '',
@@ -1029,7 +1051,12 @@ window.__ModuleLoader__.load({
         load5: load[1] || 0,
         load15: load[2] || 0,
         procsRunning: Number(proc[0]) || 0,
-        procsTotal: Number(proc[1]) || 0,
+        // `ps -e` counts processes; /proc/loadavg counts tasks including threads,
+        // so the per-user breakdown only adds up against the `ps` figure.
+        procsTotal: Number(out.procs) || Number(proc[1]) || 0,
+        procsByUser,
+        sessions: Number(out.sess) || 0,
+        ipsByUser,
         uptime: Number(out.up) || 0,
         memUsed: mem[0] || 0,
         memTotal: mem[1] || 0,
@@ -1184,6 +1211,33 @@ window.__ModuleLoader__.load({
       const userText = props.user === '' ? '—' : props.user
       const procsText = known && info.procsTotal > 0 ? String(info.procsTotal) : '—'
 
+      /**
+       * The process panel: totals first, then the busiest accounts with the
+       * source addresses their login sessions arrived from.
+       */
+      const procsRows = (isKnown, data, total) => {
+        if (!isKnown) return [['进程总数', total]]
+        const rows = [
+          ['进程总数', total],
+          ['运行中（含线程）', String(data.procsRunning)],
+          ['登录会话', String(data.sessions)],
+        ]
+        for (const entry of data.procsByUser.slice(0, 8)) {
+          const addresses = data.ipsByUser[entry.user]
+          rows.push([
+            entry.user,
+            String(entry.count) + (addresses === undefined ? '' : '  ·  ' + addresses.join(', ')),
+          ])
+        }
+        const rest = data.procsByUser.slice(8)
+        if (rest.length > 0) {
+          let sum = 0
+          for (const entry of rest) sum += entry.count
+          rows.push(['其余 ' + rest.length + ' 个用户', sum + ' 个进程'])
+        }
+        return rows
+      }
+
       const segments = [
         {
           key: 'name', icon: 'server', value: nameText, color: 'var(--dsw-alias-label-primary, #e6e8eb)',
@@ -1241,11 +1295,7 @@ window.__ModuleLoader__.load({
         },
         {
           key: 'procs', icon: 'procs', value: procsText, color: 'var(--dsw-alias-label-secondary, #8b929c)',
-          rows: [
-            ['进程总数', procsText],
-            ['运行中', known ? String(info.procsRunning) : '—'],
-            ['负载 1m', known ? String(info.load1) : '—'],
-          ],
+          rows: procsRows(known, info, procsText),
         },
       ]
 

@@ -559,37 +559,11 @@ window.__ModuleLoader__.load({
      * (`dsh-better-sidebar`): 32px rows, a 25px indent per level, a guide line
      * joining siblings, a hover fill, and a 2px accent bar on the active row.
      */
+    /** The indeterminate progress sweep; the tree itself is styled inline. */
     const PANE_CSS = `
 @keyframes dsh-ssh-pane-sweep{0%{transform:translateX(-120%)}100%{transform:translateX(320%)}}
-.dsp-tree{flex:1 1 auto;min-height:0;overflow-y:auto;scrollbar-width:thin;user-select:none;padding:8px 10px 44px}
-.dsp-row{display:flex;align-items:flex-start;gap:7px;padding:0 8px;border-radius:4px;cursor:pointer;position:relative}
-.dsp-row:hover{background:var(--dsw-alias-interactive-bg-hover,#2a2f3a)}
-.dsp-row:focus-visible{outline:2px solid var(--dsw-alias-interactive-bg-hover-accent,#4c8dff);outline-offset:-1px}
-.dsp-row--active{background:var(--dsw-alias-interactive-bg-hover,#2a2f3a)}
-.dsp-row--active:before{content:"";position:absolute;left:0;top:4px;bottom:4px;width:2px;border-radius:1px;background:var(--dsw-alias-state-business-primary,#4c8dff)}
-.dsp-kids{margin-left:11px;padding-left:14px}
-.dsp-child{position:relative}
-.dsp-child:before{content:"";position:absolute;left:-14px;top:0;bottom:0;width:1px;background:var(--dsw-alias-border-l1,#2a2f3a)}
-.dsp-child--last:before{bottom:auto;height:16px}
-.dsp-disc{width:16px;height:16px;flex:none;margin:8px 0 0;padding:0;border:0;border-radius:2px;background:0 0;color:var(--dsw-alias-label-tertiary,#6b7280);cursor:pointer;display:inline-flex;align-items:center;justify-content:center;font-size:12px;line-height:1}
-.dsp-disc:hover{background:var(--dsw-alias-interactive-bg-hover,#2a2f3a);color:var(--dsw-alias-label-primary,#e6e8eb)}
-.dsp-chev{display:inline-block;transition:transform .12s ease}
-.dsp-chev--open{transform:rotate(90deg)}
-.dsp-dot{width:16px;flex:none;margin-top:9px;text-align:center;color:var(--dsw-alias-label-tertiary,#6b7280);font-size:10px;line-height:1}
-.dsp-content{display:flex;flex-direction:column;justify-content:center;flex:1;min-width:0;min-height:32px}
-.dsp-title{display:flex;align-items:center;gap:6px;overflow:hidden}
-.dsp-name{font:var(--dsw-font-xxs-strong-12,600 12px/16px system-ui);color:var(--dsw-alias-label-primary,#e6e8eb);white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
-.dsp-name--dir{color:var(--dsw-alias-label-primary,#e6e8eb)}
-.dsp-meta{flex:none;font:var(--dsw-font-xxxs-11,11px/14px system-ui);font-family:var(--ds-font-family-code,ui-monospace,monospace);color:var(--dsw-alias-label-secondary,#8b929c)}
-.dsp-act{flex:none;opacity:0;margin-top:6px;padding:0 4px;border:0;border-radius:3px;background:0 0;color:var(--dsw-alias-label-tertiary,#6b7280);cursor:pointer;font-size:11px;line-height:1.2}
-.dsp-row:hover .dsp-act,.dsp-row--active .dsp-act{opacity:1}
-.dsp-act:hover{color:var(--dsw-alias-label-primary,#e6e8eb);background:var(--dsw-alias-interactive-bg-hover,#2a2f3a)}
-.dsp-empty{padding:4px 8px;font:var(--dsw-font-xxs-12,12px/16px system-ui);color:var(--dsw-alias-label-tertiary,#6b7280)}
-.dsp-loading{padding:4px 8px;font:var(--dsw-font-xxs-12,12px/16px system-ui);color:var(--dsw-alias-label-tertiary,#6b7280)}
-.dsp-head{display:flex;align-items:center;gap:8px;flex:none;padding:6px 8px;border-bottom:1px solid var(--dsw-alias-border-l1,#2a2f3a);font-size:12px}
-.dsp-note{flex:none;padding:2px 10px 6px;font-size:10px;line-height:1.4;color:var(--dsw-alias-label-secondary,#8b929c);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.dsp-note--error{color:var(--dsw-alias-state-error-primary,#e5534b)}
 `
+
 
     const styles = {
       root: { display: 'flex', flexDirection: 'column', height: '100%', minHeight: 0, width: '100%' },
@@ -1420,78 +1394,22 @@ window.__ModuleLoader__.load({
 
       // ---------------------------------------------------------- render
 
-      // A flat list keeps shift-range selection working; the markup itself is
-      // nested so the indent and the sibling guide line follow the host tree.
-      const flatRows = []
-
-      const renderEntries = (path, depth) => {
+      const rows = []
+      const walkRender = (path, depth) => {
         const entries = listing[path]
-        if (entries === undefined) {
-          return [h('div', { key: path + ':loading', className: 'dsp-loading' }, '…')]
-        }
-        if (entries.length === 0) {
-          return [h('div', { key: path + ':empty', className: 'dsp-empty' }, L.empty)]
-        }
-        return entries.map((entry, index) => {
-          const name = String(entry.name)
-          const full = joinPath(path, name)
+        if (!entries) return
+        for (const entry of entries) {
+          const full = joinPath(path, entry.name)
           const isDir = entry.type === 'dir'
-          const open = expanded[full] === true
-          const row = { path: full, name, type: isDir ? 'dir' : 'file', depth, size: entry.size }
-          flatRows.push(row)
-          const active = selection.indexOf(full) >= 0
-          const last = index === entries.length - 1
-          return h('div', {
-            key: full,
-            className: depth === 0 ? 'dsp-node' : ('dsp-child' + (last ? ' dsp-child--last' : '')),
-          },
-            h('div', {
-              className: 'dsp-row' + (active ? ' dsp-row--active' : ''),
-              title: full,
-              onClick: (event) => selectRow(row, event),
-              onDoubleClick: () => { if (isDir) toggle(full); else props.onInsertPath(full) },
-              onContextMenu: (event) => openMenu(event, row),
-            },
-              isDir
-                ? h('button', {
-                  className: 'dsp-disc',
-                  title: open ? L.collapse : L.expand,
-                  onClick: (event) => { event.stopPropagation(); toggle(full) },
-                }, h('span', { className: 'dsp-chev' + (open ? ' dsp-chev--open' : '') }, '›'))
-                : h('span', { className: 'dsp-dot' }, '·'),
-              h('div', { className: 'dsp-content' },
-                h('div', { className: 'dsp-title' },
-                  h('span', { className: 'dsp-name' }, name + (isDir ? '/' : '')),
-                  isDir ? null : h('span', { className: 'dsp-meta' }, formatSize(entry.size)),
-                ),
-              ),
-              isDir ? null : h('button', {
-                className: 'dsp-act',
-                title: L.download + ' ' + name,
-                onClick: (event) => {
-                  event.stopPropagation()
-                  setSelection([full])
-                  anchorRef.current = full
-                  handleDownload(row)
-                },
-              }, '⇩'),
-            ),
-            isDir && open ? h('div', { className: 'dsp-kids' }, renderEntries(full, depth + 1)) : null,
-          )
-        })
+          rows.push({ path: full, name: String(entry.name), type: isDir ? 'dir' : 'file', depth, size: entry.size })
+          if (isDir && expanded[full] === true) walkRender(full, depth + 1)
+        }
       }
+      walkRender('/', 0)
+      visibleRef.current = rows
 
-      const treeBody = alias === ''
-        ? null
-        : h('div', { className: 'dsp-tree', onContextMenu: (event) => openMenu(event, undefined) },
-          listing['/'] === undefined
-            ? h('div', { className: 'dsp-loading' }, '…')
-            : (listing['/'].length === 0 ? h('div', { className: 'dsp-empty' }, L.empty) : renderEntries('/', 0)),
-        )
-
-      visibleRef.current = flatRows
-
-      const transferLine = transfer === undefined
+      const selectedSet = new Set(selection)
+      const transferBar = transfer === undefined
         ? null
         : h('div', { style: { flex: '0 0 auto' } },
           h(ProgressBar, {
@@ -1500,18 +1418,42 @@ window.__ModuleLoader__.load({
             error: transfer.phase === 'error',
           }),
           h('div', {
-            className: 'dsp-note' + (transfer.phase === 'error' ? ' dsp-note--error' : ''),
+            style: {
+              padding: '2px 10px 4px', fontSize: '10px',
+              color: transfer.phase === 'error' ? 'var(--dsw-alias-state-error-primary, #e5534b)' : colors.tertiary,
+              overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+            },
             title: transfer.label,
-            style: { paddingTop: '2px' },
           }, transfer.label + (transfer.percent > 0 && transfer.percent < 100 ? ' ' + transfer.percent + '%' : '')),
         )
 
+      /** A 12px chevron that rotates when its directory opens, as the host draws it. */
+      const chevron = (open) => h('svg', {
+        width: 12, height: 12, viewBox: '0 0 12 12', 'aria-hidden': 'true',
+        style: {
+          display: 'block',
+          transform: open ? 'rotate(90deg)' : 'none',
+          transition: 'transform .12s ease',
+        },
+      }, h('path', {
+        d: 'M4.5 2.5 L8 6 L4.5 9.5',
+        fill: 'none', stroke: 'currentColor', strokeWidth: 1.4,
+        strokeLinecap: 'round', strokeLinejoin: 'round',
+      }))
+
+      /** The leaf marker: a quiet 4px dot in the same slot as the chevron. */
+      const leafDot = () => h('svg', {
+        width: 12, height: 12, viewBox: '0 0 12 12', 'aria-hidden': 'true',
+        style: { display: 'block' },
+      }, h('circle', { cx: 6, cy: 6, r: 2, fill: 'currentColor', opacity: 0.55 }))
+
       return h('div', {
-        style: { display: 'flex', flexDirection: 'column', minWidth: 0, height: '100%', borderRight: '1px solid ' + colors.border, width: props.width + 'px', flex: '0 0 auto' },
+        style: { ...styles.tree, width: props.width + 'px' },
+        onContextMenu: (event) => openMenu(event, undefined),
       },
-        h('div', { className: 'dsp-head' },
-          h('span', { style: { flex: '1 1 auto', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: colors.secondary }, title: currentDir }, L.files),
-          selection.length > 0 ? h('span', { style: { flex: 'none', color: colors.secondary } }, selection.length + ' ' + L.selected) : null,
+        h('div', { style: styles.treeHead },
+          h('span', { style: { overflow: 'hidden', textOverflow: 'ellipsis', flex: '1 1 auto' }, title: currentDir }, L.files),
+          selection.length > 0 ? h('span', { style: { color: colors.secondary } }, selection.length + ' ' + L.selected) : null,
           h('button', {
             style: { ...styles.button, padding: '0 6px', fontSize: '11px' },
             title: L.upload + ' → ' + currentDir,
@@ -1536,10 +1478,70 @@ window.__ModuleLoader__.load({
             },
           }),
         ),
-        transferLine,
-        error === '' ? null : h('div', { className: 'dsp-note dsp-note--error', title: error }, error),
-        treeBody,
-        h('div', { className: 'dsp-note', style: { flex: '0 0 auto', borderTop: '1px solid ' + colors.border } }, L.insertHint),
+        transferBar,
+        error === '' ? null : h('div', { style: { padding: '6px 8px', fontSize: '11px', color: 'var(--dsw-alias-state-error-primary, #e5534b)' } }, error),
+        alias === '' ? null : (rows.length === 0 && listing['/'] !== undefined
+          ? [h('div', { key: 'empty', style: { ...styles.row, color: colors.tertiary, paddingLeft: '18px' } }, L.empty)]
+          : rows.map((row) => {
+            const isDir = row.type === 'dir'
+            const isOpen = expanded[row.path] === true
+            const isSelected = selectedSet.has(row.path)
+            return h('div', {
+              key: row.path,
+              style: {
+                ...styles.row,
+                paddingLeft: (10 + row.depth * 12) + 'px',
+                background: isSelected ? colors.hover : 'transparent',
+              },
+              title: row.path,
+              onClick: (event) => selectRow(row, event),
+              onDoubleClick: () => {
+                if (isDir) toggle(row.path)
+                else props.onInsertPath(row.path)
+              },
+              onContextMenu: (event) => openMenu(event, row),
+            },
+              h('span', {
+                style: {
+                  width: '16px', flex: '0 0 auto', display: 'inline-flex',
+                  alignItems: 'center', justifyContent: 'center',
+                  color: 'var(--dsw-alias-label-tertiary, #6b7280)',
+                  cursor: isDir ? 'pointer' : 'default',
+                },
+                onClick: (event) => {
+                  if (!isDir) return
+                  event.stopPropagation()
+                  toggle(row.path)
+                },
+              }, isDir ? chevron(isOpen) : leafDot()),
+              h('span', {
+                style: {
+                  overflow: 'hidden', textOverflow: 'ellipsis',
+                  font: 'var(--dsw-font-xxs-strong-12, 600 12px/16px system-ui)',
+                  color: 'var(--dsw-alias-label-primary, #e6e8eb)',
+                },
+              }, row.name + (isDir ? '/' : '')),
+              isDir ? null : h('span', {
+                style: {
+                  marginLeft: 'auto', paddingLeft: '8px', flex: 'none',
+                  font: 'var(--dsw-font-xxxs-11, 11px/14px system-ui)',
+                  fontFamily: 'var(--ds-font-family-code, ui-monospace, monospace)',
+                  color: 'var(--dsw-alias-label-secondary, #8b929c)',
+                },
+              }, formatSize(row.size)),
+              isDir ? null : h('button', {
+                style: { ...styles.button, padding: '0 4px', fontSize: '10px', marginLeft: '4px', lineHeight: 1.2 },
+                title: L.download + ' ' + row.name,
+                onClick: (event) => {
+                  event.stopPropagation()
+                  setSelection([row.path])
+                  anchorRef.current = row.path
+                  handleDownload(row)
+                },
+              }, '⇩'),
+            )
+          })),
+        h('div', { style: styles.hint }, L.insertHint),
         renderMenu(),
         dialog === undefined ? null : h(Dialog, { ...dialog, onResolve: resolveDialog }),
       )

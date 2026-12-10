@@ -93,6 +93,12 @@ window.__ModuleLoader__.load({
       walkLimit: '目录条目超过 20000，请改用「远端打包 tar.gz」',
       emptySelection: '选区里没有可下载的文件',
       noDirectoryPicker: '当前环境不支持目录选择器，请改用「下载为 ZIP」',
+      permTitle: '权限不足',
+      permBody: '当前登录账号 {user} 没有权限访问这个路径。',
+      permBodyNoUser: '当前登录账号没有权限访问这个路径。',
+      permHint: '可以改用有权限的账号，或在右侧终端里用 sudo 操作。',
+      expand: '展开',
+      collapse: '收起',
       noHosts: '还没有配置主机，请先在左侧 SSH 面板里添加。',
       hostsFail: '读取主机列表失败',
       socketFail: '终端通道打开失败',
@@ -156,6 +162,12 @@ window.__ModuleLoader__.load({
       walkLimit: 'More than 20000 entries — use "Pack a tar.gz on the host" instead',
       emptySelection: 'The selection holds no downloadable file',
       noDirectoryPicker: 'This environment has no directory picker — use "Download as ZIP"',
+      permTitle: 'Permission denied',
+      permBody: 'The login account {user} is not allowed to access this path.',
+      permBodyNoUser: 'The login account is not allowed to access this path.',
+      permHint: 'Use an account with the right permissions, or run the operation with sudo in the terminal.',
+      expand: 'Expand',
+      collapse: 'Collapse',
       noHosts: 'No host configured yet — add one in the SSH panel first.',
       hostsFail: 'Could not read the host list',
       socketFail: 'The terminal channel failed to open',
@@ -187,7 +199,7 @@ window.__ModuleLoader__.load({
         if (document.querySelector('style[data-dsh-ssh-pane]') === null) {
           const style = document.createElement('style')
           style.setAttribute('data-dsh-ssh-pane', '')
-          style.textContent = '@keyframes dsh-ssh-pane-sweep{0%{transform:translateX(-120%)}100%{transform:translateX(320%)}}'
+          style.textContent = PANE_CSS
           document.head.appendChild(style)
         }
         if (!globalThis.Terminal) await injectScript(ASSET.term)
@@ -490,6 +502,11 @@ window.__ModuleLoader__.load({
       }
     }
 
+    /** Whether an error means the login account is not allowed to do this. */
+    function isPermissionError(message) {
+      return /permission denied|eacces|access denied|operation not permitted|not permitted/i.test(String(message === undefined || message === null ? '' : message))
+    }
+
     /**
      * Pack one remote directory with tar, download the archive, then remove it.
      * @returns the saved filename and byte count.
@@ -536,6 +553,43 @@ window.__ModuleLoader__.load({
       layer: 'var(--dsw-alias-bg-layer-2, #16181d)',
       hover: 'var(--dsw-alias-interactive-bg-hover, #2a2f3a)',
     }
+
+    /**
+     * The tree's styling, modelled on the host's own file tree
+     * (`dsh-better-sidebar`): 32px rows, a 25px indent per level, a guide line
+     * joining siblings, a hover fill, and a 2px accent bar on the active row.
+     */
+    const PANE_CSS = `
+@keyframes dsh-ssh-pane-sweep{0%{transform:translateX(-120%)}100%{transform:translateX(320%)}}
+.dsp-tree{flex:1 1 auto;min-height:0;overflow-y:auto;scrollbar-width:thin;user-select:none;padding:8px 10px 44px}
+.dsp-row{display:flex;align-items:flex-start;gap:7px;padding:0 8px;border-radius:4px;cursor:pointer;position:relative}
+.dsp-row:hover{background:var(--dsw-alias-interactive-bg-hover,#2a2f3a)}
+.dsp-row:focus-visible{outline:2px solid var(--dsw-alias-interactive-bg-hover-accent,#4c8dff);outline-offset:-1px}
+.dsp-row--active{background:var(--dsw-alias-interactive-bg-hover,#2a2f3a)}
+.dsp-row--active:before{content:"";position:absolute;left:0;top:4px;bottom:4px;width:2px;border-radius:1px;background:var(--dsw-alias-state-business-primary,#4c8dff)}
+.dsp-kids{margin-left:11px;padding-left:14px}
+.dsp-child{position:relative}
+.dsp-child:before{content:"";position:absolute;left:-14px;top:0;bottom:0;width:1px;background:var(--dsw-alias-border-l1,#2a2f3a)}
+.dsp-child--last:before{bottom:auto;height:16px}
+.dsp-disc{width:16px;height:16px;flex:none;margin:8px 0 0;padding:0;border:0;border-radius:2px;background:0 0;color:var(--dsw-alias-label-tertiary,#6b7280);cursor:pointer;display:inline-flex;align-items:center;justify-content:center;font-size:12px;line-height:1}
+.dsp-disc:hover{background:var(--dsw-alias-interactive-bg-hover,#2a2f3a);color:var(--dsw-alias-label-primary,#e6e8eb)}
+.dsp-chev{display:inline-block;transition:transform .12s ease}
+.dsp-chev--open{transform:rotate(90deg)}
+.dsp-dot{width:16px;flex:none;margin-top:9px;text-align:center;color:var(--dsw-alias-label-tertiary,#6b7280);font-size:10px;line-height:1}
+.dsp-content{display:flex;flex-direction:column;justify-content:center;flex:1;min-width:0;min-height:32px}
+.dsp-title{display:flex;align-items:center;gap:6px;overflow:hidden}
+.dsp-name{font:var(--dsw-font-xxs-strong-12,600 12px/16px system-ui);color:var(--dsw-alias-label-primary,#e6e8eb);white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+.dsp-name--dir{color:var(--dsw-alias-label-primary,#e6e8eb)}
+.dsp-meta{flex:none;font:var(--dsw-font-xxxs-11,11px/14px system-ui);font-family:var(--ds-font-family-code,ui-monospace,monospace);color:var(--dsw-alias-label-secondary,#8b929c)}
+.dsp-act{flex:none;opacity:0;margin-top:6px;padding:0 4px;border:0;border-radius:3px;background:0 0;color:var(--dsw-alias-label-tertiary,#6b7280);cursor:pointer;font-size:11px;line-height:1.2}
+.dsp-row:hover .dsp-act,.dsp-row--active .dsp-act{opacity:1}
+.dsp-act:hover{color:var(--dsw-alias-label-primary,#e6e8eb);background:var(--dsw-alias-interactive-bg-hover,#2a2f3a)}
+.dsp-empty{padding:4px 8px;font:var(--dsw-font-xxs-12,12px/16px system-ui);color:var(--dsw-alias-label-tertiary,#6b7280)}
+.dsp-loading{padding:4px 8px;font:var(--dsw-font-xxs-12,12px/16px system-ui);color:var(--dsw-alias-label-tertiary,#6b7280)}
+.dsp-head{display:flex;align-items:center;gap:8px;flex:none;padding:6px 8px;border-bottom:1px solid var(--dsw-alias-border-l1,#2a2f3a);font-size:12px}
+.dsp-note{flex:none;padding:2px 10px 6px;font-size:10px;line-height:1.4;color:var(--dsw-alias-label-secondary,#8b929c);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dsp-note--error{color:var(--dsw-alias-state-error-primary,#e5534b)}
+`
 
     const styles = {
       root: { display: 'flex', flexDirection: 'column', height: '100%', minHeight: 0, width: '100%' },
@@ -602,11 +656,13 @@ window.__ModuleLoader__.load({
     /**
      * A small in-app modal, because an Electron renderer refuses
      * `window.prompt`. `kind: 'input'` resolves to the text or null;
-     * `kind: 'confirm'` resolves to true or false.
+     * `kind: 'confirm'` resolves to true or false; `kind: 'notice'` shows one
+     * message with a single acknowledgement button.
      */
     function Dialog(props) {
       const [value, setValue] = React.useState(typeof props.initial === 'string' ? props.initial : '')
       const inputRef = React.useRef(null)
+      const notice = props.kind === 'notice'
 
       React.useEffect(() => {
         if (inputRef.current !== null) {
@@ -615,8 +671,8 @@ window.__ModuleLoader__.load({
         }
       }, [])
 
-      const accept = () => props.onResolve(props.kind === 'input' ? value : true)
-      const dismiss = () => props.onResolve(props.kind === 'input' ? null : false)
+      const accept = () => props.onResolve(notice ? true : (props.kind === 'input' ? value : true))
+      const dismiss = () => props.onResolve(notice ? true : (props.kind === 'input' ? null : false))
 
       return h('div', {
         style: {
@@ -650,7 +706,7 @@ window.__ModuleLoader__.load({
           },
         }) : null,
         h('div', { style: { display: 'flex', gap: '8px', justifyContent: 'flex-end', marginTop: '12px' } },
-          h('button', { style: styles.button, onClick: dismiss }, L.cancel),
+          notice ? null : h('button', { style: styles.button, onClick: dismiss }, L.cancel),
           h('button', {
             style: {
               ...styles.button,
@@ -905,9 +961,26 @@ window.__ModuleLoader__.load({
           setListing((current) => ({ ...current, [path]: entries }))
         } catch (failure) {
           setListing((current) => ({ ...current, [path]: [] }))
-          setError(L.loadFail + ': ' + (failure && failure.message ? failure.message : String(failure)))
+          const message = failure && failure.message ? failure.message : String(failure)
+          if (isPermissionError(message)) {
+            setExpanded((current) => ({ ...current, [path]: false }))
+            showPermissionNotice(path, message)
+          } else {
+            setError(L.loadFail + ': ' + message)
+          }
         }
       }, [alias])
+
+      /** Explain a permission failure in a dialog, naming the path and account. */
+      function showPermissionNotice(target, detail) {
+        const who = typeof props.user === 'string' && props.user !== '' ? props.user : ''
+        const head = who === '' ? L.permBodyNoUser : L.permBody.replace('{user}', who)
+        setDialog({
+          kind: 'notice',
+          title: L.permTitle + '\n\n' + head + '\n' + L.permHint + '\n\n' + target + '\n' + String(detail),
+          resolve: () => {},
+        })
+      }
 
       // A new host starts from a clean tree at the filesystem root.
       React.useEffect(() => {
@@ -975,11 +1048,16 @@ window.__ModuleLoader__.load({
           return
         }
         const message = failure && failure.message ? failure.message : String(failure)
-        setTransfer({
-          label: message === 'WALK_LIMIT' ? L.walkLimit : message,
-          percent: 0,
-          phase: 'error',
-        })
+        if (message === 'WALK_LIMIT') {
+          setTransfer({ label: L.walkLimit, percent: 0, phase: 'error' })
+          return
+        }
+        if (isPermissionError(message)) {
+          setTransfer(undefined)
+          showPermissionNotice(currentDir, message)
+          return
+        }
+        setTransfer({ label: message, percent: 0, phase: 'error' })
       }
 
       /** Ask for one line of text (or a confirmation) in an in-app modal. */
@@ -999,6 +1077,7 @@ window.__ModuleLoader__.load({
       /** Toggle or extend the selection for one row, honouring modifiers. */
       const selectRow = (row, event) => {
         const rowsNow = visibleRef.current
+        setCurrentDir(row.type === 'dir' ? row.path : parentPath(row.path))
         if (event.ctrlKey || event.metaKey) {
           setSelection((current) => current.indexOf(row.path) >= 0
             ? current.filter((path) => path !== row.path)
@@ -1341,46 +1420,98 @@ window.__ModuleLoader__.load({
 
       // ---------------------------------------------------------- render
 
-      const rows = []
-      const walkRender = (path, depth) => {
-        const entries = listing[path]
-        if (!entries) return
-        for (const entry of entries) {
-          const full = joinPath(path, entry.name)
-          const isDir = entry.type === 'dir'
-          rows.push({ path: full, name: String(entry.name), type: isDir ? 'dir' : 'file', depth, size: entry.size })
-          if (isDir && expanded[full] === true) walkRender(full, depth + 1)
-        }
-      }
-      walkRender('/', 0)
-      visibleRef.current = rows
+      // A flat list keeps shift-range selection working; the markup itself is
+      // nested so the indent and the sibling guide line follow the host tree.
+      const flatRows = []
 
-      const selectedSet = new Set(selection)
-      const transferBar = transfer === undefined
+      const renderEntries = (path, depth) => {
+        const entries = listing[path]
+        if (entries === undefined) {
+          return [h('div', { key: path + ':loading', className: 'dsp-loading' }, '…')]
+        }
+        if (entries.length === 0) {
+          return [h('div', { key: path + ':empty', className: 'dsp-empty' }, L.empty)]
+        }
+        return entries.map((entry, index) => {
+          const name = String(entry.name)
+          const full = joinPath(path, name)
+          const isDir = entry.type === 'dir'
+          const open = expanded[full] === true
+          const row = { path: full, name, type: isDir ? 'dir' : 'file', depth, size: entry.size }
+          flatRows.push(row)
+          const active = selection.indexOf(full) >= 0
+          const last = index === entries.length - 1
+          return h('div', {
+            key: full,
+            className: depth === 0 ? 'dsp-node' : ('dsp-child' + (last ? ' dsp-child--last' : '')),
+          },
+            h('div', {
+              className: 'dsp-row' + (active ? ' dsp-row--active' : ''),
+              title: full,
+              onClick: (event) => selectRow(row, event),
+              onDoubleClick: () => { if (isDir) toggle(full); else props.onInsertPath(full) },
+              onContextMenu: (event) => openMenu(event, row),
+            },
+              isDir
+                ? h('button', {
+                  className: 'dsp-disc',
+                  title: open ? L.collapse : L.expand,
+                  onClick: (event) => { event.stopPropagation(); toggle(full) },
+                }, h('span', { className: 'dsp-chev' + (open ? ' dsp-chev--open' : '') }, '›'))
+                : h('span', { className: 'dsp-dot' }, '·'),
+              h('div', { className: 'dsp-content' },
+                h('div', { className: 'dsp-title' },
+                  h('span', { className: 'dsp-name' }, name + (isDir ? '/' : '')),
+                  isDir ? null : h('span', { className: 'dsp-meta' }, formatSize(entry.size)),
+                ),
+              ),
+              isDir ? null : h('button', {
+                className: 'dsp-act',
+                title: L.download + ' ' + name,
+                onClick: (event) => {
+                  event.stopPropagation()
+                  setSelection([full])
+                  anchorRef.current = full
+                  handleDownload(row)
+                },
+              }, '⇩'),
+            ),
+            isDir && open ? h('div', { className: 'dsp-kids' }, renderEntries(full, depth + 1)) : null,
+          )
+        })
+      }
+
+      const treeBody = alias === ''
         ? null
-        : h('div', { style: { padding: '4px 0 0' } },
+        : h('div', { className: 'dsp-tree', onContextMenu: (event) => openMenu(event, undefined) },
+          listing['/'] === undefined
+            ? h('div', { className: 'dsp-loading' }, '…')
+            : (listing['/'].length === 0 ? h('div', { className: 'dsp-empty' }, L.empty) : renderEntries('/', 0)),
+        )
+
+      visibleRef.current = flatRows
+
+      const transferLine = transfer === undefined
+        ? null
+        : h('div', { style: { flex: '0 0 auto' } },
           h(ProgressBar, {
             percent: transfer.percent || 0,
             indeterminate: transfer.phase === 'preparing',
             error: transfer.phase === 'error',
           }),
           h('div', {
-            style: {
-              padding: '0 10px 4px', fontSize: '10px',
-              color: transfer.phase === 'error' ? 'var(--dsw-alias-state-error-primary, #e5534b)' : colors.tertiary,
-              overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
-            },
+            className: 'dsp-note' + (transfer.phase === 'error' ? ' dsp-note--error' : ''),
             title: transfer.label,
+            style: { paddingTop: '2px' },
           }, transfer.label + (transfer.percent > 0 && transfer.percent < 100 ? ' ' + transfer.percent + '%' : '')),
         )
 
       return h('div', {
-        style: { ...styles.tree, width: props.width + 'px' },
-        onContextMenu: (event) => openMenu(event, undefined),
+        style: { display: 'flex', flexDirection: 'column', minWidth: 0, height: '100%', borderRight: '1px solid ' + colors.border, width: props.width + 'px', flex: '0 0 auto' },
       },
-        h('div', { style: styles.treeHead },
-          h('span', { style: { overflow: 'hidden', textOverflow: 'ellipsis', flex: '1 1 auto' }, title: currentDir }, L.files),
-          selection.length > 0 ? h('span', { style: { color: colors.secondary } }, selection.length + ' ' + L.selected) : null,
+        h('div', { className: 'dsp-head' },
+          h('span', { style: { flex: '1 1 auto', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: colors.secondary }, title: currentDir }, L.files),
+          selection.length > 0 ? h('span', { style: { flex: 'none', color: colors.secondary } }, selection.length + ' ' + L.selected) : null,
           h('button', {
             style: { ...styles.button, padding: '0 6px', fontSize: '11px' },
             title: L.upload + ' → ' + currentDir,
@@ -1405,52 +1536,10 @@ window.__ModuleLoader__.load({
             },
           }),
         ),
-        transferBar,
-        error === '' ? null : h('div', { style: { padding: '6px 8px', fontSize: '11px', color: 'var(--dsw-alias-state-error-primary, #e5534b)' } }, error),
-        alias === '' ? null : (rows.length === 0 && listing['/'] !== undefined
-          ? [h('div', { key: 'empty', style: { ...styles.row, color: colors.tertiary, paddingLeft: '18px' } }, L.empty)]
-          : rows.map((row) => {
-            const isDir = row.type === 'dir'
-            const isOpen = expanded[row.path] === true
-            const isSelected = selectedSet.has(row.path)
-            return h('div', {
-              key: row.path,
-              style: {
-                ...styles.row,
-                paddingLeft: (10 + row.depth * 12) + 'px',
-                background: isSelected ? colors.hover : 'transparent',
-              },
-              title: row.path,
-              onClick: (event) => selectRow(row, event),
-              onDoubleClick: () => {
-                if (isDir) toggle(row.path)
-                else props.onInsertPath(row.path)
-              },
-              onContextMenu: (event) => openMenu(event, row),
-            },
-              h('span', {
-                style: { ...styles.caret, cursor: isDir ? 'pointer' : 'default' },
-                onClick: (event) => {
-                  if (!isDir) return
-                  event.stopPropagation()
-                  toggle(row.path)
-                },
-              }, isDir ? (isOpen ? '▾' : '▸') : '·'),
-              h('span', { style: styles.name }, row.name + (isDir ? '/' : '')),
-              isDir ? null : h('span', { style: styles.size }, formatSize(row.size)),
-              isDir ? null : h('button', {
-                style: { ...styles.button, padding: '0 4px', fontSize: '10px', marginLeft: '4px', lineHeight: 1.2 },
-                title: L.download + ' ' + row.name,
-                onClick: (event) => {
-                  event.stopPropagation()
-                  setSelection([row.path])
-                  anchorRef.current = row.path
-                  handleDownload(row)
-                },
-              }, '⇩'),
-            )
-          })),
-        h('div', { style: styles.hint }, L.insertHint),
+        transferLine,
+        error === '' ? null : h('div', { className: 'dsp-note dsp-note--error', title: error }, error),
+        treeBody,
+        h('div', { className: 'dsp-note', style: { flex: '0 0 auto', borderTop: '1px solid ' + colors.border } }, L.insertHint),
         renderMenu(),
         dialog === undefined ? null : h(Dialog, { ...dialog, onResolve: resolveDialog }),
       )
@@ -1685,7 +1774,7 @@ window.__ModuleLoader__.load({
           h('span', { style: { ...styles.status, color: statusColor(status) } }, statusText(status)),
         ),
         h('div', { style: styles.body },
-          h(FileTree, { alias, width: treeWidth, onInsertPath: insertPath, onRunText: runText }),
+          h(FileTree, { alias, user: (hosts.find((host) => host.alias === alias) || {}).user || '', width: treeWidth, onInsertPath: insertPath, onRunText: runText }),
           h('div', { style: styles.divider, onMouseDown: startDrag }),
           h('div', { style: styles.termWrap },
             h('div', { ref: mountRef, style: styles.term }),

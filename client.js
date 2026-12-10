@@ -1084,26 +1084,26 @@ window.__ModuleLoader__.load({
 
     /** The small glyphs the status bar uses in place of labels. */
     const STATUS_ICONS = {
-      server: (color) => h('svg', { width: 12, height: 12, viewBox: '0 0 16 16', 'aria-hidden': 'true', style: { display: 'block' } },
+      server: (color) => h('svg', { width: 14, height: 14, viewBox: '0 0 16 16', 'aria-hidden': 'true', style: { display: 'block' } },
         h('rect', { x: 2.4, y: 3, width: 11.2, height: 4.2, rx: 1.1, fill: 'none', stroke: color, strokeWidth: 1.2 }),
         h('rect', { x: 2.4, y: 8.8, width: 11.2, height: 4.2, rx: 1.1, fill: 'none', stroke: color, strokeWidth: 1.2 }),
         h('circle', { cx: 4.6, cy: 5.1, r: 0.75, fill: color }),
         h('circle', { cx: 4.6, cy: 10.9, r: 0.75, fill: color })),
-      cpu: (color) => h('svg', { width: 12, height: 12, viewBox: '0 0 16 16', 'aria-hidden': 'true', style: { display: 'block' } },
+      cpu: (color) => h('svg', { width: 14, height: 14, viewBox: '0 0 16 16', 'aria-hidden': 'true', style: { display: 'block' } },
         h('rect', { x: 3.6, y: 3.6, width: 8.8, height: 8.8, rx: 1.4, fill: 'none', stroke: color, strokeWidth: 1.2 }),
         h('rect', { x: 6, y: 6, width: 4, height: 4, rx: 0.6, fill: color }),
         h('path', { d: 'M6 1.8v1.6M10 1.8v1.6M6 12.6v1.6M10 12.6v1.6M1.8 6h1.6M1.8 10h1.6M12.6 6h1.6M12.6 10h1.6', stroke: color, strokeWidth: 1.1, strokeLinecap: 'round' })),
-      ram: (color) => h('svg', { width: 12, height: 12, viewBox: '0 0 16 16', 'aria-hidden': 'true', style: { display: 'block' } },
+      ram: (color) => h('svg', { width: 14, height: 14, viewBox: '0 0 16 16', 'aria-hidden': 'true', style: { display: 'block' } },
         h('rect', { x: 1.8, y: 4.6, width: 12.4, height: 6.8, rx: 1.2, fill: 'none', stroke: color, strokeWidth: 1.2 }),
         h('path', { d: 'M4.4 7v2.4M6.6 7v2.4M8.8 7v2.4M11 7v2.4', stroke: color, strokeWidth: 1.1, strokeLinecap: 'round' })),
-      up: (color) => h('svg', { width: 12, height: 12, viewBox: '0 0 16 16', 'aria-hidden': 'true', style: { display: 'block' } },
+      up: (color) => h('svg', { width: 14, height: 14, viewBox: '0 0 16 16', 'aria-hidden': 'true', style: { display: 'block' } },
         h('path', { d: 'M8 12.6V3.6M4.6 7L8 3.6 11.4 7', fill: 'none', stroke: color, strokeWidth: 1.4, strokeLinecap: 'round', strokeLinejoin: 'round' })),
-      down: (color) => h('svg', { width: 12, height: 12, viewBox: '0 0 16 16', 'aria-hidden': 'true', style: { display: 'block' } },
+      down: (color) => h('svg', { width: 14, height: 14, viewBox: '0 0 16 16', 'aria-hidden': 'true', style: { display: 'block' } },
         h('path', { d: 'M8 3.4v9M4.6 9L8 12.4 11.4 9', fill: 'none', stroke: color, strokeWidth: 1.4, strokeLinecap: 'round', strokeLinejoin: 'round' })),
-      user: (color) => h('svg', { width: 12, height: 12, viewBox: '0 0 16 16', 'aria-hidden': 'true', style: { display: 'block' } },
+      user: (color) => h('svg', { width: 14, height: 14, viewBox: '0 0 16 16', 'aria-hidden': 'true', style: { display: 'block' } },
         h('circle', { cx: 8, cy: 5.6, r: 2.5, fill: 'none', stroke: color, strokeWidth: 1.2 }),
         h('path', { d: 'M3.4 13.2c0-2.4 2.1-3.9 4.6-3.9s4.6 1.5 4.6 3.9', fill: 'none', stroke: color, strokeWidth: 1.2, strokeLinecap: 'round' })),
-      procs: (color) => h('svg', { width: 12, height: 12, viewBox: '0 0 16 16', 'aria-hidden': 'true', style: { display: 'block' } },
+      procs: (color) => h('svg', { width: 14, height: 14, viewBox: '0 0 16 16', 'aria-hidden': 'true', style: { display: 'block' } },
         h('path', { d: 'M3.2 4.4h9.6M3.2 8h9.6M3.2 11.6h9.6', stroke: color, strokeWidth: 1.3, strokeLinecap: 'round' }),
         h('circle', { cx: 2, cy: 4.4, r: 0.7, fill: color }),
         h('circle', { cx: 2, cy: 8, r: 0.7, fill: color }),
@@ -1256,9 +1256,11 @@ window.__ModuleLoader__.load({
       return h('div', {
         style: {
           flex: '0 0 auto', display: 'flex', alignItems: 'stretch',
-          borderTop: '1px solid ' + colors.border, fontSize: '11px',
+          borderTop: '1px solid ' + colors.border, fontSize: '12px',
           color: 'var(--dsw-alias-label-secondary, #8b929c)',
-          overflowX: 'auto', whiteSpace: 'nowrap',
+          whiteSpace: 'nowrap', minWidth: 0, flexWrap: 'wrap',
+          // No overflow here: `overflow-x: auto` would compute overflow-y to
+          // auto as well and clip the hover panels rendered above each segment.
         },
       },
         h('span', {
@@ -1267,7 +1269,7 @@ window.__ModuleLoader__.load({
         }, h('span', { style: { width: '6px', height: '6px', borderRadius: '50%', background: dotColor } })),
         segments.map((segment) => h('div', {
           key: segment.key,
-          style: { position: 'relative', display: 'flex', alignItems: 'center', gap: '5px', padding: '3px 9px', flex: 'none', cursor: 'default' },
+          style: { position: 'relative', display: 'flex', alignItems: 'center', gap: '6px', padding: '4px 10px', flex: 'none', cursor: 'default' },
           onMouseEnter: () => setHover(segment.key),
           onMouseLeave: () => setHover(''),
         },
@@ -1329,6 +1331,7 @@ window.__ModuleLoader__.load({
       const visibleRef = React.useRef([])
       const detailRowsRef = React.useRef([])
       const bodyRef = React.useRef(null)
+      const sizedRef = React.useRef(false)
 
       const load = React.useCallback(async (path) => {
         setError('')
@@ -1414,6 +1417,22 @@ window.__ModuleLoader__.load({
         detailAnchorRef.current = ''
         if (alias !== '') load('/')
       }, [alias, load])
+
+      // The panes start at 6:4 of the column, measured once it has a height.
+      React.useEffect(() => {
+        const element = bodyRef.current
+        if (element === null || typeof ResizeObserver !== 'function') return undefined
+        const observer = new ResizeObserver(() => {
+          if (sizedRef.current === true) return
+          const height = element.clientHeight
+          if (height <= 0) return
+          sizedRef.current = true
+          setBottomHeight(Math.max(90, Math.min(Math.round(height * 0.4), Math.round(height * 0.7))))
+          observer.disconnect()
+        })
+        observer.observe(element)
+        return () => observer.disconnect()
+      }, [])
 
       const toggle = (path) => {
         if (expanded[path] === true) {

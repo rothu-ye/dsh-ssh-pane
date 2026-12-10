@@ -100,6 +100,15 @@ window.__ModuleLoader__.load({
       expand: '展开',
       collapse: '收起',
       resizePanes: '拖动调整上下两栏高度',
+      settingsTitle: '显示设置',
+      setTreeIcon: '文件树图标',
+      setTreeFont: '文件树字体',
+      setTermFont: '终端字体',
+      setStatusIcon: '状态栏图标',
+      setStatusFont: '状态栏字体',
+      setStatusBar: '显示状态栏',
+      save: '保存',
+      resetDefaults: '恢复默认',
       noHosts: '还没有配置主机，请先在左侧 SSH 面板里添加。',
       hostsFail: '读取主机列表失败',
       socketFail: '终端通道打开失败',
@@ -170,6 +179,15 @@ window.__ModuleLoader__.load({
       expand: 'Expand',
       collapse: 'Collapse',
       resizePanes: 'Drag to resize the two panes',
+      settingsTitle: 'Display settings',
+      setTreeIcon: 'Tree icons',
+      setTreeFont: 'Tree text',
+      setTermFont: 'Terminal text',
+      setStatusIcon: 'Status icons',
+      setStatusFont: 'Status text',
+      setStatusBar: 'Show the status bar',
+      save: 'Save',
+      resetDefaults: 'Reset',
       noHosts: 'No host configured yet — add one in the SSH panel first.',
       hostsFail: 'Could not read the host list',
       socketFail: 'The terminal channel failed to open',
@@ -918,10 +936,11 @@ window.__ModuleLoader__.load({
     }
 
     /** One 14px file glyph, drawn inline so no asset request is needed. */
-    function fileIcon(entry) {
+    function fileIcon(entry, size) {
+      const box = typeof size === 'number' && size > 0 ? size : 14
       const kind = kindOf(entry)
       const color = ICON_COLORS[kind] || ICON_COLORS.file
-      const frame = { width: 14, height: 14, viewBox: '0 0 16 16', 'aria-hidden': 'true', style: { flex: 'none', display: 'block' } }
+      const frame = { width: box, height: box, viewBox: '0 0 16 16', 'aria-hidden': 'true', style: { flex: 'none', display: 'block' } }
       if (kind === 'folder') {
         return h('svg', frame, h('path', {
           d: 'M1.6 4.3c0-.66.54-1.2 1.2-1.2h3.05l1.3 1.4h6.05c.66 0 1.2.54 1.2 1.2v6.2c0 .66-.54 1.2-1.2 1.2H2.8c-.66 0-1.2-.54-1.2-1.2z',
@@ -976,6 +995,130 @@ window.__ModuleLoader__.load({
         d: 'M8 2.2a5.8 5.8 0 1 1-4.1 1.7',
         fill: 'none', stroke: 'currentColor', strokeWidth: 1.6, strokeLinecap: 'round',
       }))
+    }
+
+    // ---------------------------------------------------------- settings
+
+    /** Where the pane remembers its display preferences. */
+    const SETTINGS_KEY = 'dsh-ssh-pane:settings'
+
+    /** Out-of-the-box sizes, matching the host's own type scale. */
+    const DEFAULT_SETTINGS = {
+      treeIcon: 14,
+      treeFont: 12,
+      termFont: 12,
+      statusIcon: 14,
+      statusFont: 12,
+      statusBar: true,
+    }
+
+    /** The sliders the dialog offers; `label` names a locale key. */
+    const SETTING_SLIDERS = [
+      { key: 'treeIcon', label: 'setTreeIcon', min: 10, max: 24 },
+      { key: 'treeFont', label: 'setTreeFont', min: 10, max: 18 },
+      { key: 'termFont', label: 'setTermFont', min: 10, max: 24 },
+      { key: 'statusIcon', label: 'setStatusIcon', min: 10, max: 24 },
+      { key: 'statusFont', label: 'setStatusFont', min: 10, max: 18 },
+    ]
+
+    /** Read the saved settings, ignoring anything malformed. */
+    function loadSettings() {
+      const fallback = { ...DEFAULT_SETTINGS }
+      try {
+        const storage = globalThis.localStorage
+        if (storage === undefined || storage === null) return fallback
+        const raw = storage.getItem(SETTINGS_KEY)
+        if (raw === null || raw === undefined || raw === '') return fallback
+        const parsed = JSON.parse(raw)
+        if (parsed === null || typeof parsed !== 'object') return fallback
+        for (const key of Object.keys(DEFAULT_SETTINGS)) {
+          const value = parsed[key]
+          if (typeof DEFAULT_SETTINGS[key] === 'boolean') {
+            if (typeof value === 'boolean') fallback[key] = value
+          } else if (typeof value === 'number' && isFinite(value)) {
+            fallback[key] = value
+          }
+        }
+        return fallback
+      } catch {
+        return fallback
+      }
+    }
+
+    /** Persist the settings; a blocked storage must not break the pane. */
+    function saveSettings(settings) {
+      try {
+        const storage = globalThis.localStorage
+        if (storage !== undefined && storage !== null) storage.setItem(SETTINGS_KEY, JSON.stringify(settings))
+      } catch {
+        // Private mode or a full quota: keep the in-memory values only.
+      }
+    }
+
+    /** The settings dialog: five size sliders and the status-bar switch. */
+    function SettingsDialog(props) {
+      const draft = props.draft
+      const set = (key, value) => props.onChange({ ...draft, [key]: value })
+      const secondary = 'var(--dsw-alias-label-secondary, #8b929c)'
+      const primary = 'var(--dsw-alias-label-primary, #e6e8eb)'
+
+      return h('div', {
+        style: {
+          position: 'fixed', inset: 0, zIndex: 100, background: 'rgba(0, 0, 0, 0.45)',
+          display: 'flex', alignItems: 'center', justifyContent: 'center',
+        },
+        onMouseDown: props.onCancel,
+      }, h('div', {
+        style: {
+          width: '320px', maxWidth: '86vw', padding: '14px', borderRadius: '10px',
+          background: colors.layer, border: '1px solid ' + colors.border,
+          boxShadow: '0 12px 32px rgba(0, 0, 0, 0.42)',
+        },
+        onMouseDown: (event) => event.stopPropagation(),
+      },
+        h('div', { style: { fontSize: '13px', fontWeight: 600, color: primary, marginBottom: '12px' } }, L.settingsTitle),
+        SETTING_SLIDERS.map((row) => h('div', {
+          key: row.key,
+          style: { display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '9px' },
+        },
+          h('span', { style: { width: '92px', flex: 'none', fontSize: '12px', color: secondary } }, L[row.label]),
+          h('input', {
+            type: 'range', min: row.min, max: row.max, step: 1, value: draft[row.key],
+            onChange: (event) => set(row.key, Number(event.target.value)),
+            style: { flex: '1 1 auto', minWidth: 0 },
+          }),
+          h('span', {
+            style: { width: '26px', flex: 'none', textAlign: 'right', fontSize: '12px', fontFamily: 'var(--ds-font-family-code, monospace)', color: primary },
+          }, String(draft[row.key])),
+        )),
+        h('label', {
+          style: { display: 'flex', alignItems: 'center', gap: '8px', margin: '10px 0 2px', fontSize: '12px', color: secondary, cursor: 'pointer' },
+        },
+          h('input', {
+            type: 'checkbox', checked: draft.statusBar === true,
+            onChange: (event) => set('statusBar', event.target.checked),
+          }),
+          L.setStatusBar,
+        ),
+        h('div', { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', marginTop: '14px' } },
+          h('button', { style: styles.button, onClick: () => props.onChange({ ...DEFAULT_SETTINGS }) }, L.resetDefaults),
+          h('span', { style: { display: 'flex', gap: '8px' } },
+            h('button', { style: styles.button, onClick: props.onCancel }, L.cancel),
+            h('button', { style: styles.button, onClick: () => props.onSave(draft) }, L.save),
+          ),
+        ),
+      ))
+    }
+
+    /** The gear the tree header shows at its far left. */
+    function gearIcon() {
+      return h('svg', { width: 14, height: 14, viewBox: '0 0 16 16', 'aria-hidden': 'true', style: { display: 'block' } },
+        h('circle', { cx: 8, cy: 8, r: 3.1, fill: 'none', stroke: 'currentColor', strokeWidth: 1.2 }),
+        h('circle', { cx: 8, cy: 8, r: 1.05, fill: 'currentColor' }),
+        h('path', {
+          d: 'M8 1.6v1.9M8 12.5v1.9M1.6 8h1.9M12.5 8h1.9M3.5 3.5l1.3 1.3M11.2 11.2l1.3 1.3M12.5 3.5l-1.3 1.3M4.8 11.2l-1.3 1.3',
+          fill: 'none', stroke: 'currentColor', strokeWidth: 1.1, strokeLinecap: 'round',
+        }))
     }
 
     // ------------------------------------------------------- host status
@@ -1111,26 +1254,26 @@ window.__ModuleLoader__.load({
 
     /** The small glyphs the status bar uses in place of labels. */
     const STATUS_ICONS = {
-      server: (color) => h('svg', { width: 14, height: 14, viewBox: '0 0 16 16', 'aria-hidden': 'true', style: { display: 'block' } },
+      server: (color, size) => h('svg', { width: size, height: size, viewBox: '0 0 16 16', 'aria-hidden': 'true', style: { display: 'block' } },
         h('rect', { x: 2.4, y: 3, width: 11.2, height: 4.2, rx: 1.1, fill: 'none', stroke: color, strokeWidth: 1.2 }),
         h('rect', { x: 2.4, y: 8.8, width: 11.2, height: 4.2, rx: 1.1, fill: 'none', stroke: color, strokeWidth: 1.2 }),
         h('circle', { cx: 4.6, cy: 5.1, r: 0.75, fill: color }),
         h('circle', { cx: 4.6, cy: 10.9, r: 0.75, fill: color })),
-      cpu: (color) => h('svg', { width: 14, height: 14, viewBox: '0 0 16 16', 'aria-hidden': 'true', style: { display: 'block' } },
+      cpu: (color, size) => h('svg', { width: size, height: size, viewBox: '0 0 16 16', 'aria-hidden': 'true', style: { display: 'block' } },
         h('rect', { x: 3.6, y: 3.6, width: 8.8, height: 8.8, rx: 1.4, fill: 'none', stroke: color, strokeWidth: 1.2 }),
         h('rect', { x: 6, y: 6, width: 4, height: 4, rx: 0.6, fill: color }),
         h('path', { d: 'M6 1.8v1.6M10 1.8v1.6M6 12.6v1.6M10 12.6v1.6M1.8 6h1.6M1.8 10h1.6M12.6 6h1.6M12.6 10h1.6', stroke: color, strokeWidth: 1.1, strokeLinecap: 'round' })),
-      ram: (color) => h('svg', { width: 14, height: 14, viewBox: '0 0 16 16', 'aria-hidden': 'true', style: { display: 'block' } },
+      ram: (color, size) => h('svg', { width: size, height: size, viewBox: '0 0 16 16', 'aria-hidden': 'true', style: { display: 'block' } },
         h('rect', { x: 1.8, y: 4.6, width: 12.4, height: 6.8, rx: 1.2, fill: 'none', stroke: color, strokeWidth: 1.2 }),
         h('path', { d: 'M4.4 7v2.4M6.6 7v2.4M8.8 7v2.4M11 7v2.4', stroke: color, strokeWidth: 1.1, strokeLinecap: 'round' })),
-      up: (color) => h('svg', { width: 14, height: 14, viewBox: '0 0 16 16', 'aria-hidden': 'true', style: { display: 'block' } },
+      up: (color, size) => h('svg', { width: size, height: size, viewBox: '0 0 16 16', 'aria-hidden': 'true', style: { display: 'block' } },
         h('path', { d: 'M8 12.6V3.6M4.6 7L8 3.6 11.4 7', fill: 'none', stroke: color, strokeWidth: 1.4, strokeLinecap: 'round', strokeLinejoin: 'round' })),
-      down: (color) => h('svg', { width: 14, height: 14, viewBox: '0 0 16 16', 'aria-hidden': 'true', style: { display: 'block' } },
+      down: (color, size) => h('svg', { width: size, height: size, viewBox: '0 0 16 16', 'aria-hidden': 'true', style: { display: 'block' } },
         h('path', { d: 'M8 3.4v9M4.6 9L8 12.4 11.4 9', fill: 'none', stroke: color, strokeWidth: 1.4, strokeLinecap: 'round', strokeLinejoin: 'round' })),
-      user: (color) => h('svg', { width: 14, height: 14, viewBox: '0 0 16 16', 'aria-hidden': 'true', style: { display: 'block' } },
+      user: (color, size) => h('svg', { width: size, height: size, viewBox: '0 0 16 16', 'aria-hidden': 'true', style: { display: 'block' } },
         h('circle', { cx: 8, cy: 5.6, r: 2.5, fill: 'none', stroke: color, strokeWidth: 1.2 }),
         h('path', { d: 'M3.4 13.2c0-2.4 2.1-3.9 4.6-3.9s4.6 1.5 4.6 3.9', fill: 'none', stroke: color, strokeWidth: 1.2, strokeLinecap: 'round' })),
-      procs: (color) => h('svg', { width: 14, height: 14, viewBox: '0 0 16 16', 'aria-hidden': 'true', style: { display: 'block' } },
+      procs: (color, size) => h('svg', { width: size, height: size, viewBox: '0 0 16 16', 'aria-hidden': 'true', style: { display: 'block' } },
         h('path', { d: 'M3.2 4.4h9.6M3.2 8h9.6M3.2 11.6h9.6', stroke: color, strokeWidth: 1.3, strokeLinecap: 'round' }),
         h('circle', { cx: 2, cy: 4.4, r: 0.7, fill: color }),
         h('circle', { cx: 2, cy: 8, r: 0.7, fill: color }),
@@ -1351,7 +1494,7 @@ window.__ModuleLoader__.load({
       return h('div', {
         style: {
           flex: '0 0 auto', display: 'flex', alignItems: 'stretch',
-          borderTop: '1px solid ' + colors.border, fontSize: '12px',
+          borderTop: '1px solid ' + colors.border, fontSize: (props.fontSize || 12) + 'px',
           color: 'var(--dsw-alias-label-secondary, #8b929c)',
           whiteSpace: 'nowrap', minWidth: 0, flexWrap: 'wrap',
           // No overflow here: `overflow-x: auto` would compute overflow-y to
@@ -1368,8 +1511,8 @@ window.__ModuleLoader__.load({
           onMouseEnter: (event) => showPanel(event, segment.key),
           onMouseLeave: () => { setHover(''); setAnchor(undefined) },
         },
-          h('span', { style: { color: 'var(--dsw-alias-label-tertiary, #6b7280)', flex: 'none' } }, STATUS_ICONS[segment.icon]('currentColor')),
-          h('span', { style: { color: segment.color, fontFamily: 'var(--ds-font-family-code, monospace)' } }, segment.value),
+          h('span', { style: { color: 'var(--dsw-alias-label-tertiary, #6b7280)', flex: 'none' } }, STATUS_ICONS[segment.icon]('currentColor', props.iconSize || 14)),
+          h('span', { style: { color: segment.color, fontFamily: 'var(--ds-font-family-code, monospace)', fontSize: (props.fontSize || 12) + 'px' } }, segment.value),
         )),
         renderPanel(),
         failure === '' ? null : h('span', {
@@ -1391,6 +1534,7 @@ window.__ModuleLoader__.load({
      */
     function FileTree(props) {
       const alias = props.alias
+      const settings = props.settings || DEFAULT_SETTINGS
       const [expanded, setExpanded] = React.useState({})
       const [listing, setListing] = React.useState({})
       const [treeLoading, setTreeLoading] = React.useState({})
@@ -2095,6 +2239,11 @@ window.__ModuleLoader__.load({
         ref: bodyRef,
       },
         h('div', { style: styles.treeHead },
+          h('button', {
+            style: { ...styles.button, padding: '0 5px', fontSize: '11px', display: 'inline-flex', alignItems: 'center' },
+            title: L.settingsTitle,
+            onClick: () => { if (typeof props.onOpenSettings === 'function') props.onOpenSettings() },
+          }, gearIcon()),
           h('span', { style: { overflow: 'hidden', textOverflow: 'ellipsis', flex: '1 1 auto' }, title: detailDir }, L.files),
           selection.length + detailSelection.length > 0
             ? h('span', { style: { color: colors.secondary } }, (selection.length + detailSelection.length) + ' ' + L.selected)
@@ -2157,10 +2306,10 @@ window.__ModuleLoader__.load({
                     toggle(row.path)
                   },
                 }, isDir ? chevron(isOpen, loading) : null),
-                fileIcon(row),
-                h('span', { style: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, row.name + (isDir ? '/' : '')),
+                fileIcon(row, settings.treeIcon),
+                h('span', { style: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontSize: settings.treeFont + 'px' } }, row.name + (isDir ? '/' : '')),
                 isDir ? null : h('span', {
-                  style: { marginLeft: 'auto', paddingLeft: '8px', flex: 'none', fontSize: '10px', fontFamily: 'var(--ds-font-family-code, monospace)', color: colors.tertiary },
+                  style: { marginLeft: 'auto', paddingLeft: '8px', flex: 'none', fontSize: Math.max(9, settings.treeFont - 2) + 'px', fontFamily: 'var(--ds-font-family-code, monospace)', color: colors.tertiary },
                 }, formatSize(row.size)),
                 isDir ? null : h('button', {
                   style: { ...styles.button, padding: '0 4px', fontSize: '10px', marginLeft: '4px', lineHeight: 1.2 },
@@ -2213,10 +2362,10 @@ window.__ModuleLoader__.load({
                 onContextMenu: (event) => openDetailMenu(event, row),
               },
                 h('span', { style: { width: '14px', flex: '0 0 auto' } }, null),
-                fileIcon(row),
-                h('span', { style: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, row.name + (isDir ? '/' : '')),
+                fileIcon(row, settings.treeIcon),
+                h('span', { style: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontSize: settings.treeFont + 'px' } }, row.name + (isDir ? '/' : '')),
                 isDir ? null : h('span', {
-                  style: { marginLeft: 'auto', paddingLeft: '8px', flex: 'none', fontSize: '10px', fontFamily: 'var(--ds-font-family-code, monospace)', color: colors.tertiary },
+                  style: { marginLeft: 'auto', paddingLeft: '8px', flex: 'none', fontSize: Math.max(9, settings.treeFont - 2) + 'px', fontFamily: 'var(--ds-font-family-code, monospace)', color: colors.tertiary },
                 }, formatSize(row.size)),
                 isDir ? null : h('button', {
                   style: { ...styles.button, padding: '0 4px', fontSize: '10px', marginLeft: '4px', lineHeight: 1.2 },
@@ -2255,8 +2404,14 @@ window.__ModuleLoader__.load({
       const [treeWidth, setTreeWidth] = React.useState(230)
       const [alias, setAlias] = React.useState(typeof props.alias === 'string' ? props.alias : '')
       const [authAsk, setAuthAsk] = React.useState(undefined)
+      const [settings, setSettings] = React.useState(loadSettings)
+      const [settingsDraft, setSettingsDraft] = React.useState(undefined)
+      // The terminal effect reads the latest sizes without restarting the PTY.
+      const settingsRef = React.useRef(settings)
+      settingsRef.current = settings
       const mountRef = React.useRef(null)
       const terminalRef = React.useRef(null)
+      const fitRef = React.useRef(undefined)
 
       // Fetch the host inventory once; dsh-ssh owns it and this tab only reads.
       React.useEffect(() => {
@@ -2304,13 +2459,14 @@ window.__ModuleLoader__.load({
 
           terminal = new assets.Terminal({
             cursorBlink: true,
-            fontSize: 12,
+            fontSize: settingsRef.current.termFont || 12,
             fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, "Courier New", monospace',
             theme: terminalTheme(),
             scrollback: 5000,
           })
           const fit = assets.FitAddon ? new assets.FitAddon() : undefined
           if (fit) terminal.loadAddon(fit)
+          fitRef.current = fit
           terminal.open(mount)
           if (fit) { try { fit.fit() } catch { /* hidden pane: fit later */ } }
           if (disposed) { try { terminal.dispose() } catch { /* already gone */ } ; return }
@@ -2391,6 +2547,18 @@ window.__ModuleLoader__.load({
           terminalRef.current = null
         }
       }, [alias, epoch])
+
+      // Keep the terminal's font size in step with the settings dialog.
+      React.useEffect(() => {
+        const terminal = terminalRef.current
+        if (terminal === null || terminal === undefined) return
+        try {
+          if (terminal.options !== undefined) terminal.options.fontSize = settings.termFont
+          if (fitRef.current !== undefined) fitRef.current.fit()
+        } catch {
+          // The terminal was disposed between the change and this effect.
+        }
+      }, [settings.termFont, alias, epoch])
 
       // Type a remote path into the live shell, where the cursor already is.
       const insertPath = React.useCallback((path) => {
@@ -2473,11 +2641,25 @@ window.__ModuleLoader__.load({
           h('span', { style: { ...styles.status, color: statusColor(status) } }, statusText(status)),
         ),
         h('div', { style: styles.body },
-          h(FileTree, { alias, user: hostUser, width: treeWidth, onInsertPath: insertPath, onRunText: runText }),
+          h(FileTree, {
+            alias,
+            user: hostUser,
+            width: treeWidth,
+            settings,
+            onOpenSettings: () => setSettingsDraft({ ...settings }),
+            onInsertPath: insertPath,
+            onRunText: runText,
+          }),
           h('div', { style: styles.divider, onMouseDown: startDrag }),
           h('div', { style: styles.termWrap },
             h('div', { ref: mountRef, style: styles.term }),
-            h(HostStatus, { alias, user: hostUser, host: hostAddr }),
+            settings.statusBar === false ? null : h(HostStatus, {
+              alias,
+              user: hostUser,
+              host: hostAddr,
+              iconSize: settings.statusIcon,
+              fontSize: settings.statusFont,
+            }),
           ),
         ),
         authAsk === undefined ? null : h(Dialog, {
@@ -2485,6 +2667,16 @@ window.__ModuleLoader__.load({
           title: authAsk.remaining[0],
           initial: '',
           onResolve: resolveAuth,
+        }),
+        settingsDraft === undefined ? null : h(SettingsDialog, {
+          draft: settingsDraft,
+          onChange: setSettingsDraft,
+          onCancel: () => setSettingsDraft(undefined),
+          onSave: (next) => {
+            setSettings(next)
+            saveSettings(next)
+            setSettingsDraft(undefined)
+          },
         }),
       )
     }

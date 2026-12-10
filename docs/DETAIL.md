@@ -61,6 +61,23 @@ dsh-ssh 自己只注册了两个座位：左侧导航的一行，和中央区域
 - CPU% = 两次 `/proc/stat` 的 busy/total 差值比；首帧无前值 → `—`
 - 网络速率 = 两次 `/proc/net/dev` 收发字节差 ÷ 实际间隔秒数；计数器回绕或重启导致的负差按 0 处理
 - 断线/采样失败时左侧圆点变红并在右侧显示原因
+## 显示设置
+
+文件树标题栏最左侧的齿轮打开设置弹窗：
+
+| 设置项 | 默认 | 范围 | 消费方 |
+|---|---|---|---|
+| `treeIcon` 文件树图标 | 14 | 10–24 | `fileIcon(entry, size)` |
+| `treeFont` 文件树字体 | 12 | 10–18 | 行名与体积（体积取 `treeFont - 2`，最小 9） |
+| `termFont` 终端字体 | 12 | 10–24 | xterm `options.fontSize`，随后 `fit()`，不重建 PTY |
+| `statusIcon` 状态栏图标 | 14 | 10–24 | `STATUS_ICONS[icon](color, size)` |
+| `statusFont` 状态栏字体 | 12 | 10–18 | 状态栏容器 `font-size` |
+| `statusBar` 是否显示 | 开 | — | 关闭后不渲染 `HostStatus`，终端占满高度 |
+
+- 设置存在 `localStorage['dsh-ssh-pane:settings']`，读取时逐字段校验，损坏或缺失回落默认值
+- 「恢复默认」把草稿重置为 `DEFAULT_SETTINGS`；「保存」才写入并持久化，「取消」丢弃草稿
+- 弹窗是应用内自绘（Electron 没有 `window.prompt`/`confirm`），遮罩点击与取消等价
+
 ## 权限不足的提示
 
 `ls` 返回 `{"error":"Permission denied"}`、`rm`/`mv`/`tar` 的 stderr 含 `Permission denied`、或下载被拒时，插件不把它塞进角落里的一行红字，而是弹出一个说明框：

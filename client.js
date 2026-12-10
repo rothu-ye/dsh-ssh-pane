@@ -99,6 +99,7 @@ window.__ModuleLoader__.load({
       permHint: '可以改用有权限的账号，或在右侧终端里用 sudo 操作。',
       expand: '展开',
       collapse: '收起',
+      resizePanes: '拖动调整上下两栏高度',
       noHosts: '还没有配置主机，请先在左侧 SSH 面板里添加。',
       hostsFail: '读取主机列表失败',
       socketFail: '终端通道打开失败',
@@ -168,6 +169,7 @@ window.__ModuleLoader__.load({
       permHint: 'Use an account with the right permissions, or run the operation with sudo in the terminal.',
       expand: 'Expand',
       collapse: 'Collapse',
+      resizePanes: 'Drag to resize the two panes',
       noHosts: 'No host configured yet — add one in the SSH panel first.',
       hostsFail: 'Could not read the host list',
       socketFail: 'The terminal channel failed to open',
@@ -562,6 +564,7 @@ window.__ModuleLoader__.load({
     /** The indeterminate progress sweep; the tree itself is styled inline. */
     const PANE_CSS = `
 @keyframes dsh-ssh-pane-sweep{0%{transform:translateX(-120%)}100%{transform:translateX(320%)}}
+@keyframes dsh-ssh-pane-spin{to{transform:rotate(360deg)}}
 `
 
 
@@ -876,33 +879,311 @@ window.__ModuleLoader__.load({
       return new Uint8Array(await response.arrayBuffer())
     }
 
-    // -------------------------------------------------------- file tree
+    // ------------------------------------------------------------ icons
 
-    /** A thin progress bar; indeterminate while the byte total is unknown. */
-    function ProgressBar(props) {
-      const indeterminate = props.indeterminate === true
-      return h('div', {
-        style: {
-          height: '3px', borderRadius: '2px', overflow: 'hidden',
-          background: 'var(--dsw-alias-border-l1, #2a2f3a)', margin: '0 8px 4px',
-        },
-      }, h('div', {
-        style: {
-          height: '100%',
-          width: indeterminate ? '35%' : Math.max(2, Math.min(100, props.percent || 0)) + '%',
-          background: props.error === true
-            ? 'var(--dsw-alias-state-error-primary, #e5534b)'
-            : 'var(--dsw-alias-state-business-primary, #4c8dff)',
-          transition: indeterminate ? 'none' : 'width 120ms linear',
-          animation: indeterminate ? 'dsh-ssh-pane-sweep 1.1s ease-in-out infinite' : 'none',
-        },
+    /** Icon tints, picked to read on both light and dark backgrounds. */
+    const ICON_COLORS = {
+      folder: '#e8b55b',
+      code: '#6cb6ff',
+      text: '#9aa4b2',
+      image: '#c084fc',
+      archive: '#f0a35e',
+      media: '#5ad1b0',
+      pdf: '#ef7a7a',
+      exec: '#8fd18f',
+      file: '#9aa4b2',
+    }
+
+    /** Extension → glyph kind. */
+    const EXT_KIND = (() => {
+      const map = new Map()
+      const put = (kind, list) => { for (const ext of list) map.set(ext, kind) }
+      put('code', ['js', 'mjs', 'cjs', 'ts', 'tsx', 'jsx', 'json', 'py', 'go', 'rs', 'c', 'h', 'cc', 'cpp', 'hpp', 'java', 'kt', 'rb', 'php', 'sh', 'bash', 'zsh', 'sql', 'yml', 'yaml', 'toml', 'xml', 'html', 'htm', 'css', 'scss', 'less', 'lua', 'pl', 'vue', 'svelte', 'gradle', 'cmake', 'ini', 'conf', 'cfg'])
+      put('text', ['txt', 'md', 'log', 'properties', 'env', 'rst', 'csv', 'tsv', 'lock'])
+      put('image', ['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg', 'bmp', 'ico', 'tiff', 'psd'])
+      put('archive', ['zip', 'tar', 'gz', 'tgz', 'bz2', 'xz', '7z', 'rar', 'zst', 'jar', 'war'])
+      put('media', ['mp3', 'wav', 'flac', 'aac', 'ogg', 'm4a', 'mp4', 'mkv', 'avi', 'mov', 'webm', 'wmv', 'flv'])
+      put('pdf', ['pdf'])
+      put('exec', ['exe', 'bin', 'run', 'app', 'deb', 'rpm', 'apk', 'msi', 'dll', 'so', 'dylib'])
+      return map
+    })()
+
+    /** The glyph kind for one entry. */
+    function kindOf(entry) {
+      if (entry.type === 'dir') return 'folder'
+      const name = String(entry.name === undefined ? '' : entry.name)
+      const dot = name.lastIndexOf('.')
+      const ext = dot >= 0 ? name.slice(dot + 1).toLowerCase() : ''
+      return EXT_KIND.get(ext) || 'file'
+    }
+
+    /** One 14px file glyph, drawn inline so no asset request is needed. */
+    function fileIcon(entry) {
+      const kind = kindOf(entry)
+      const color = ICON_COLORS[kind] || ICON_COLORS.file
+      const frame = { width: 14, height: 14, viewBox: '0 0 16 16', 'aria-hidden': 'true', style: { flex: 'none', display: 'block' } }
+      if (kind === 'folder') {
+        return h('svg', frame, h('path', {
+          d: 'M1.6 4.3c0-.66.54-1.2 1.2-1.2h3.05l1.3 1.4h6.05c.66 0 1.2.54 1.2 1.2v6.2c0 .66-.54 1.2-1.2 1.2H2.8c-.66 0-1.2-.54-1.2-1.2z',
+          fill: color,
+        }))
+      }
+      if (kind === 'image') {
+        return h('svg', frame,
+          h('rect', { x: 2, y: 2.6, width: 12, height: 10.8, rx: 1.5, fill: 'none', stroke: color, strokeWidth: 1.3 }),
+          h('circle', { cx: 5.9, cy: 6.3, r: 1.15, fill: color }),
+          h('path', { d: 'M3.2 12.1l3.1-3.3 2.1 2.1 2-2.3 2.4 3.5z', fill: color }))
+      }
+      if (kind === 'archive') {
+        return h('svg', frame,
+          h('rect', { x: 2.6, y: 3, width: 10.8, height: 10.4, rx: 1.4, fill: 'none', stroke: color, strokeWidth: 1.3 }),
+          h('path', { d: 'M8 3.4v1.9M8 6.4v1.9M8 9.4v1.9', stroke: color, strokeWidth: 1.3, strokeLinecap: 'round' }))
+      }
+      if (kind === 'media') {
+        return h('svg', frame,
+          h('circle', { cx: 8, cy: 8, r: 5.6, fill: 'none', stroke: color, strokeWidth: 1.3 }),
+          h('path', { d: 'M6.8 5.7l4 2.3-4 2.3z', fill: color }))
+      }
+      if (kind === 'pdf') {
+        return h('svg', frame,
+          h('path', { d: 'M4.1 1.9h5.1L12.9 5.6v8.5H4.1z', fill: 'none', stroke: color, strokeWidth: 1.3, strokeLinejoin: 'round' }),
+          h('path', { d: 'M9 2.1v3.5h3.5', fill: 'none', stroke: color, strokeWidth: 1.1 }))
+      }
+      if (kind === 'code') {
+        return h('svg', frame, h('path', {
+          d: 'M6.1 5.3L3.5 8l2.6 2.7M9.9 5.3L12.5 8l-2.6 2.7',
+          fill: 'none', stroke: color, strokeWidth: 1.4, strokeLinecap: 'round', strokeLinejoin: 'round',
+        }))
+      }
+      if (kind === 'exec') {
+        return h('svg', frame,
+          h('rect', { x: 2, y: 2.6, width: 12, height: 10.8, rx: 2, fill: 'none', stroke: color, strokeWidth: 1.3 }),
+          h('path', { d: 'M5.4 6.3L7.5 8l-2.1 1.7M9 10.2h2.2', fill: 'none', stroke: color, strokeWidth: 1.3, strokeLinecap: 'round', strokeLinejoin: 'round' }))
+      }
+      return h('svg', frame,
+        h('path', { d: 'M4.1 1.9h5.1L12.9 5.6v8.5H4.1z', fill: 'none', stroke: color, strokeWidth: 1.3, strokeLinejoin: 'round' }),
+        h('path', { d: 'M9 2.1v3.5h3.5', fill: 'none', stroke: color, strokeWidth: 1.1 }),
+        h('path', { d: 'M6 8.4h4.2M6 10.4h4.2', stroke: color, strokeWidth: 1.1, strokeLinecap: 'round' }))
+    }
+
+    /** A rotating glyph used wherever a directory is still loading. */
+    function spinner(size) {
+      const box = size || 12
+      return h('svg', {
+        width: box, height: box, viewBox: '0 0 16 16', 'aria-hidden': 'true',
+        style: { display: 'block', animation: 'dsh-ssh-pane-spin .9s linear infinite' },
+      }, h('path', {
+        d: 'M8 2.2a5.8 5.8 0 1 1-4.1 1.7',
+        fill: 'none', stroke: 'currentColor', strokeWidth: 1.6, strokeLinecap: 'round',
       }))
     }
 
+    // ------------------------------------------------------- host status
+
+    /** One sampling command; every field is optional so a minimal host still answers. */
+    const STATUS_COMMAND = [
+      'host=$(hostname 2>/dev/null)',
+      'os=$(. /etc/os-release 2>/dev/null && echo "$PRETTY_NAME")',
+      'kernel=$(uname -r 2>/dev/null)',
+      'cpus=$(nproc 2>/dev/null || grep -c ^processor /proc/cpuinfo 2>/dev/null)',
+      'load=$(cut -d" " -f1-3 /proc/loadavg 2>/dev/null)',
+      'up=$(cut -d. -f1 /proc/uptime 2>/dev/null)',
+      'mem=$(free -b 2>/dev/null | awk \'/^Mem:/{print $3" "$2}\')',
+      'swap=$(free -b 2>/dev/null | awk \'/^Swap:/{print $3" "$2}\')',
+      'disk=$(df -P / 2>/dev/null | awk \'NR==2{print $3" "$2" "$5}\')',
+      'ip=$(hostname -I 2>/dev/null | awk \'{print $1}\')',
+      'stat=$(awk \'/^cpu /{print $2+$3+$4, $5+$6+$7+$8}\' /proc/stat 2>/dev/null)',
+      'echo "host=$host"; echo "os=$os"; echo "kernel=$kernel"; echo "cpus=$cpus"; echo "load=$load"; echo "up=$up"; echo "mem=$mem"; echo "swap=$swap"; echo "disk=$disk"; echo "ip=$ip"; echo "stat=$stat"',
+    ].join('; ')
+
+    /** Parse the key=value lines the sampling command prints. */
+    function parseStatus(text) {
+      const out = {}
+      for (const line of String(text || '').split('\n')) {
+        const eq = line.indexOf('=')
+        if (eq <= 0) continue
+        out[line.slice(0, eq).trim()] = line.slice(eq + 1).trim()
+      }
+      const nums = (value) => String(value || '').split(/\s+/).map((piece) => Number(piece)).filter((n) => isFinite(n))
+      const load = nums(out.load)
+      const mem = nums(out.mem)
+      const swap = nums(out.swap)
+      const disk = nums(out.disk)
+      const stat = nums(out.stat)
+      return {
+        host: out.host || '',
+        os: out.os || '',
+        kernel: out.kernel || '',
+        cpus: Number(out.cpus) || 0,
+        load1: load[0] || 0,
+        load5: load[1] || 0,
+        load15: load[2] || 0,
+        uptime: Number(out.up) || 0,
+        memUsed: mem[0] || 0,
+        memTotal: mem[1] || 0,
+        swapUsed: swap[0] || 0,
+        swapTotal: swap[1] || 0,
+        diskUsed: disk[0] || 0,
+        diskTotal: disk[1] || 0,
+        diskPct: disk[2] || 0,
+        ip: out.ip || '',
+        statBusy: stat[0] || 0,
+        statTotal: stat[1] || 0,
+      }
+    }
+
+    /** A compact duration for the status line. */
+    function formatUptime(seconds) {
+      if (!seconds || seconds < 60) return '—'
+      const days = Math.floor(seconds / 86400)
+      const hours = Math.floor((seconds % 86400) / 3600)
+      if (days > 0) return days + 'd ' + hours + 'h'
+      const minutes = Math.floor((seconds % 3600) / 60)
+      return hours > 0 ? hours + 'h ' + minutes + 'm' : minutes + 'm'
+    }
+
+    /** A byte count in binary units. */
+    function formatBytes(bytes) {
+      if (!bytes || bytes < 0) return '0 B'
+      const units = ['B', 'KB', 'MB', 'GB', 'TB', 'PB']
+      let value = bytes
+      let unit = 0
+      while (value >= 1024 && unit < units.length - 1) { value /= 1024; unit++ }
+      return (value >= 100 ? Math.round(value) : value.toFixed(1)) + ' ' + units[unit]
+    }
+
+    /** Percent of a part inside a whole, rounded, or null when unknown. */
+    function percentOf(part, whole) {
+      if (!whole || whole <= 0) return null
+      return Math.round((part / whole) * 1000) / 10
+    }
+
     /**
-     * A lazy remote directory tree over dsh-ssh's SFTP routes, with a
-     * multi-selection, an archive/folder download and a right-click menu.
+     * MobaXterm-style host bar above the terminal: one line, a hover panel with
+     * the details, sampled every five seconds while the page is visible.
+     * @param props.alias - host alias to sample.
+     * @param props.user - login user, for the label.
+     * @param props.host - configured address, for the label.
+     */
+    function HostStatus(props) {
+      const [info, setInfo] = React.useState(undefined)
+      const [failure, setFailure] = React.useState('')
+      const [hover, setHover] = React.useState(false)
+      const previousRef = React.useRef(undefined)
+
+      React.useEffect(() => {
+        if (props.alias === '') return undefined
+        let alive = true
+        let timer
+        const sample = async () => {
+          if (typeof document !== 'undefined' && document.hidden === true) return
+          try {
+            const text = await execRemote(props.alias, STATUS_COMMAND)
+            if (!alive) return
+            const parsed = parseStatus(text)
+            const previous = previousRef.current
+            let cpu = null
+            if (previous !== undefined && parsed.statTotal > previous.statTotal) {
+              const busy = parsed.statBusy - previous.statBusy
+              const total = parsed.statTotal - previous.statTotal
+              if (total > 0) cpu = Math.max(0, Math.min(100, Math.round((busy / total) * 1000) / 10))
+            }
+            previousRef.current = { statBusy: parsed.statBusy, statTotal: parsed.statTotal }
+            setInfo({ ...parsed, cpu })
+            setFailure('')
+          } catch (error) {
+            if (!alive) return
+            setFailure(error && error.message ? error.message : String(error))
+          }
+        }
+        sample()
+        timer = setInterval(sample, 5000)
+        const onVisible = () => { if (document.hidden !== true) sample() }
+        document.addEventListener('visibilitychange', onVisible)
+        return () => {
+          alive = false
+          clearInterval(timer)
+          document.removeEventListener('visibilitychange', onVisible)
+        }
+      }, [props.alias])
+
+      const dot = failure !== ''
+        ? 'var(--dsw-alias-state-error-primary, #e5534b)'
+        : (info === undefined ? 'var(--dsw-alias-label-tertiary, #6b7280)' : 'var(--dsw-alias-state-success-primary, #3ba55d)')
+
+      const name = info !== undefined && info.host !== '' ? info.host : props.host
+      const cpuText = info !== undefined && info.cpu !== null && info.cpu !== undefined ? info.cpu + '%' : '—'
+      const memText = info !== undefined ? (percentOf(info.memUsed, info.memTotal) === null ? '—' : percentOf(info.memUsed, info.memTotal) + '%') : '—'
+      const diskText = info !== undefined && info.diskPct ? info.diskPct + '%' : '—'
+      const upText = info !== undefined ? formatUptime(info.uptime) : '—'
+
+      const rows = info === undefined
+        ? [['状态', failure === '' ? '采样中…' : failure]]
+        : [
+          ['主机', info.host || '—'],
+          ['账号', props.user === '' ? '—' : props.user],
+          ['地址', info.ip !== '' ? info.ip : props.host],
+          ['系统', info.os || '—'],
+          ['内核', info.kernel || '—'],
+          ['CPU', (info.cpus || '—') + ' 核 · 使用率 ' + cpuText],
+          ['负载', info.load1 + ' / ' + info.load5 + ' / ' + info.load15],
+          ['内存', formatBytes(info.memUsed) + ' / ' + formatBytes(info.memTotal) + (memText === '—' ? '' : ' (' + memText + ')')],
+          ['Swap', formatBytes(info.swapUsed) + ' / ' + formatBytes(info.swapTotal)],
+          ['根分区', formatBytes(info.diskUsed) + ' / ' + formatBytes(info.diskTotal) + (diskText === '—' ? '' : ' (' + diskText + ')')],
+          ['在线', upText],
+        ]
+
+      return h('div', {
+        style: { flex: '0 0 auto', position: 'relative' },
+        onMouseEnter: () => setHover(true),
+        onMouseLeave: () => setHover(false),
+      },
+        h('div', {
+          style: {
+            display: 'flex', alignItems: 'center', gap: '8px', padding: '3px 10px',
+            fontSize: '11px', color: 'var(--dsw-alias-label-secondary, #8b929c)',
+            borderBottom: '1px solid ' + colors.border, whiteSpace: 'nowrap', overflow: 'hidden',
+          },
+        },
+          h('span', { style: { width: '6px', height: '6px', borderRadius: '50%', background: dot, flex: 'none' } }),
+          h('span', { style: { color: 'var(--dsw-alias-label-primary, #e6e8eb)', overflow: 'hidden', textOverflow: 'ellipsis' } }, name === '' ? '—' : name),
+          h('span', { style: { opacity: 0.6 } }, '·'),
+          h('span', { style: { overflow: 'hidden', textOverflow: 'ellipsis' } },
+            (props.user === '' ? '' : props.user + '@') + (props.host === '' ? '' : props.host)),
+          h('span', { style: { marginLeft: 'auto', display: 'flex', gap: '10px', flex: 'none' } },
+            h('span', null, 'CPU ' + cpuText),
+            h('span', null, 'MEM ' + memText),
+            h('span', null, '/ ' + diskText),
+            h('span', null, 'up ' + upText),
+          ),
+        ),
+        hover === false ? null : h('div', {
+          style: {
+            position: 'absolute', zIndex: 90, left: '6px', bottom: '100%', marginBottom: '4px',
+            minWidth: '260px', padding: '8px 10px', borderRadius: '8px',
+            background: 'var(--dsw-alias-bg-layer-2, #16181d)',
+            border: '1px solid ' + colors.border,
+            boxShadow: '0 10px 28px rgba(0, 0, 0, 0.38)',
+            display: 'grid', gridTemplateColumns: 'auto 1fr', gap: '3px 12px',
+            fontSize: '11px', color: 'var(--dsw-alias-label-secondary, #8b929c)',
+            pointerEvents: 'none',
+          },
+        }, rows.map(([key, value], index) => [
+          h('span', { key: 'k' + index, style: { color: 'var(--dsw-alias-label-tertiary, #6b7280)' } }, key),
+          h('span', {
+            key: 'v' + index,
+            style: { color: 'var(--dsw-alias-label-primary, #e6e8eb)', overflow: 'hidden', textOverflow: 'ellipsis' },
+          }, value),
+        ])),
+      )
+    }
+
+    /**
+     * A remote browser in two panes: a directory tree on top and the contents
+     * of the selected directory below, with a draggable divider. Both panes
+     * share the download, upload and context-menu machinery.
      * @param props.alias - host alias to list.
+     * @param props.user - login user, shown in permission messages.
      * @param props.width - the column's pixel width.
      * @param props.onInsertPath - receives a clicked file's remote path.
      * @param props.onRunText - receives a shell command to type.
@@ -911,19 +1192,31 @@ window.__ModuleLoader__.load({
       const alias = props.alias
       const [expanded, setExpanded] = React.useState({})
       const [listing, setListing] = React.useState({})
+      const [treeLoading, setTreeLoading] = React.useState({})
       const [error, setError] = React.useState('')
       const [selection, setSelection] = React.useState([])
       const [currentDir, setCurrentDir] = React.useState('/')
+      const [detailDir, setDetailDir] = React.useState('/')
+      const [detailEntries, setDetailEntries] = React.useState(undefined)
+      const [detailLoading, setDetailLoading] = React.useState(false)
+      const [detailError, setDetailError] = React.useState('')
+      const [detailSelection, setDetailSelection] = React.useState([])
+      const [detailTick, setDetailTick] = React.useState(0)
+      const [bottomHeight, setBottomHeight] = React.useState(200)
       const [transfer, setTransfer] = React.useState(undefined)
       const [menu, setMenu] = React.useState(undefined)
       const [dialog, setDialog] = React.useState(undefined)
       const fileInputRef = React.useRef(null)
       const uploadTargetRef = React.useRef('/')
       const anchorRef = React.useRef('')
+      const detailAnchorRef = React.useRef('')
       const visibleRef = React.useRef([])
+      const detailRowsRef = React.useRef([])
+      const bodyRef = React.useRef(null)
 
       const load = React.useCallback(async (path) => {
         setError('')
+        setTreeLoading((current) => ({ ...current, [path]: true }))
         try {
           const entries = (await listRemote(alias, path)).slice()
           entries.sort((a, b) => {
@@ -942,6 +1235,8 @@ window.__ModuleLoader__.load({
           } else {
             setError(L.loadFail + ': ' + message)
           }
+        } finally {
+          setTreeLoading((current) => ({ ...current, [path]: false }))
         }
       }, [alias])
 
@@ -956,16 +1251,50 @@ window.__ModuleLoader__.load({
         })
       }
 
-      // A new host starts from a clean tree at the filesystem root.
+      // The lower pane follows the directory the user picked.
+      React.useEffect(() => {
+        if (alias === '' || detailDir === '') return undefined
+        let alive = true
+        setDetailLoading(true)
+        setDetailError('')
+        listRemote(alias, detailDir).then((entries) => {
+          if (!alive) return
+          const sorted = entries.slice().sort((a, b) => {
+            const ad = a.type === 'dir' ? 0 : 1
+            const bd = b.type === 'dir' ? 0 : 1
+            if (ad !== bd) return ad - bd
+            return String(a.name).localeCompare(String(b.name))
+          })
+          setDetailEntries(sorted)
+        }).catch((failure) => {
+          if (!alive) return
+          const message = failure && failure.message ? failure.message : String(failure)
+          setDetailEntries([])
+          if (isPermissionError(message)) showPermissionNotice(detailDir, message)
+          else setDetailError(L.loadFail + ': ' + message)
+        }).finally(() => {
+          if (!alive) return
+          setDetailLoading(false)
+        })
+        return () => { alive = false }
+      }, [alias, detailDir, detailTick])
+
+      // A new host starts from a clean state.
       React.useEffect(() => {
         setExpanded({ '/': true })
         setListing({})
+        setTreeLoading({})
         setSelection([])
         setCurrentDir('/')
+        setDetailDir('/')
+        setDetailEntries(undefined)
+        setDetailSelection([])
         setTransfer(undefined)
         setMenu(undefined)
         setError('')
+        setDetailError('')
         anchorRef.current = ''
+        detailAnchorRef.current = ''
         if (alias !== '') load('/')
       }, [alias, load])
 
@@ -986,6 +1315,7 @@ window.__ModuleLoader__.load({
           return next
         })
         load(dir)
+        if (dir === detailDir) setDetailTick((value) => value + 1)
       }
 
       /** Upload every picked file into the directory the menu targeted. */
@@ -1048,34 +1378,66 @@ window.__ModuleLoader__.load({
 
       // ------------------------------------------------------- selection
 
-      /** Toggle or extend the selection for one row, honouring modifiers. */
-      const selectRow = (row, event) => {
-        const rowsNow = visibleRef.current
-        setCurrentDir(row.type === 'dir' ? row.path : parentPath(row.path))
+      /** Toggle or extend one pane's selection, honouring modifiers. */
+      const selectIn = (row, event, rowsNow, current, apply, anchor) => {
         if (event.ctrlKey || event.metaKey) {
-          setSelection((current) => current.indexOf(row.path) >= 0
-            ? current.filter((path) => path !== row.path)
-            : current.concat([row.path]))
-          anchorRef.current = row.path
+          apply(current.indexOf(row.path) >= 0 ? current.filter((path) => path !== row.path) : current.concat([row.path]))
+          anchor.current = row.path
           return
         }
-        if (event.shiftKey && anchorRef.current !== '') {
-          const from = rowsNow.findIndex((candidate) => candidate.path === anchorRef.current)
+        if (event.shiftKey && anchor.current !== '') {
+          const from = rowsNow.findIndex((candidate) => candidate.path === anchor.current)
           const to = rowsNow.findIndex((candidate) => candidate.path === row.path)
           if (from >= 0 && to >= 0) {
             const [start, end] = from <= to ? [from, to] : [to, from]
-            setSelection(rowsNow.slice(start, end + 1).map((candidate) => candidate.path))
+            apply(rowsNow.slice(start, end + 1).map((candidate) => candidate.path))
             return
           }
         }
-        setSelection([row.path])
-        anchorRef.current = row.path
+        apply([row.path])
+        anchor.current = row.path
+      }
+
+      /** A click in the upper tree: select, and show a directory below. */
+      const selectRow = (row, event) => {
+        setCurrentDir(row.type === 'dir' ? row.path : parentPath(row.path))
+        selectIn(row, event, visibleRef.current, selection, setSelection, anchorRef)
+        if (row.type === 'dir' && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
+          setDetailDir(row.path)
+          setDetailSelection([])
+        }
+      }
+
+      /** A click in the lower pane: select only. */
+      const selectDetailRow = (row, event) => {
+        setCurrentDir(row.type === 'dir' ? row.path : parentPath(row.path))
+        selectIn(row, event, detailRowsRef.current, detailSelection, setDetailSelection, detailAnchorRef)
+      }
+
+      /** A double click in the lower pane navigates or types the path. */
+      const activateDetailRow = (row) => {
+        if (row.type === 'dir') {
+          setDetailDir(row.path)
+          setCurrentDir(row.path)
+          setSelection([row.path])
+          anchorRef.current = row.path
+          setExpanded((current) => ({ ...current, [row.path]: true }))
+          if (listing[row.path] === undefined) load(row.path)
+          return
+        }
+        props.onInsertPath(row.path)
       }
 
       /** Selected rows that still exist in the rendered tree. */
       const selectedRows = () => {
         const byPath = new Map(visibleRef.current.map((row) => [row.path, row]))
         return selection.map((path) => byPath.get(path)).filter((row) => row !== undefined)
+      }
+
+      /** Selected rows in the lower pane. */
+      const selectedDetailRows = () => {
+        const byPath = new Map(detailRowsRef.current.map((row) => [row.path, row]))
+        return detailSelection.map((path) => byPath.get(path)).filter((row) => row !== undefined)
       }
 
       /** Drop a selected row that sits inside another selected directory. */
@@ -1242,6 +1604,7 @@ window.__ModuleLoader__.load({
             const dirs = new Set(rows.map((row) => parentPath(row.path)))
             for (const dir of dirs) reloadDir(dir)
             setSelection([])
+            setDetailSelection([])
             setTransfer({ label: L.done, percent: 100, phase: 'done' })
             return
           }
@@ -1292,7 +1655,14 @@ window.__ModuleLoader__.load({
         }
       }
 
-      /** Open the context menu at the pointer for a row set (empty = background). */
+      /** Open the context menu for a row set (empty = the tree background). */
+      const openMenuAt = (event, rows) => {
+        event.preventDefault()
+        event.stopPropagation()
+        setMenu({ x: event.clientX, y: event.clientY, rows })
+      }
+
+      /** A right click in the upper tree. */
       const openMenu = (event, row) => {
         event.preventDefault()
         event.stopPropagation()
@@ -1303,6 +1673,24 @@ window.__ModuleLoader__.load({
           } else {
             setSelection([row.path])
             anchorRef.current = row.path
+            rows = [row]
+          }
+          setCurrentDir(row.type === 'dir' ? row.path : parentPath(row.path))
+        }
+        setMenu({ x: event.clientX, y: event.clientY, rows })
+      }
+
+      /** A right click in the lower pane. */
+      const openDetailMenu = (event, row) => {
+        event.preventDefault()
+        event.stopPropagation()
+        let rows = []
+        if (row !== undefined) {
+          if (detailSelection.indexOf(row.path) >= 0) {
+            rows = normalizedRows(selectedDetailRows())
+          } else {
+            setDetailSelection([row.path])
+            detailAnchorRef.current = row.path
             rows = [row]
           }
           setCurrentDir(row.type === 'dir' ? row.path : parentPath(row.path))
@@ -1392,24 +1780,53 @@ window.__ModuleLoader__.load({
         }, item.label)))
       }
 
+      /** The divider between the panes. */
+      const startDividerDrag = (event) => {
+        event.preventDefault()
+        const startY = event.clientY
+        const startHeight = bottomHeight
+        const total = bodyRef.current === null ? 600 : bodyRef.current.clientHeight
+        const move = (moveEvent) => {
+          const next = startHeight + (startY - moveEvent.clientY)
+          setBottomHeight(Math.max(90, Math.min(Math.round(total * 0.7), next)))
+        }
+        const stop = () => {
+          window.removeEventListener('mousemove', move)
+          window.removeEventListener('mouseup', stop)
+        }
+        window.addEventListener('mousemove', move)
+        window.addEventListener('mouseup', stop)
+      }
+
       // ---------------------------------------------------------- render
 
-      const rows = []
+      const treeRows = []
       const walkRender = (path, depth) => {
         const entries = listing[path]
         if (!entries) return
         for (const entry of entries) {
           const full = joinPath(path, entry.name)
           const isDir = entry.type === 'dir'
-          rows.push({ path: full, name: String(entry.name), type: isDir ? 'dir' : 'file', depth, size: entry.size })
+          treeRows.push({ path: full, name: String(entry.name), type: isDir ? 'dir' : 'file', depth, size: entry.size })
           if (isDir && expanded[full] === true) walkRender(full, depth + 1)
         }
       }
       walkRender('/', 0)
-      visibleRef.current = rows
+      visibleRef.current = treeRows
+
+      const detailRows = (detailEntries === undefined ? [] : detailEntries).map((entry) => ({
+        path: joinPath(detailDir, entry.name),
+        name: String(entry.name),
+        type: entry.type === 'dir' ? 'dir' : 'file',
+        depth: 0,
+        size: entry.size,
+      }))
+      detailRowsRef.current = detailRows
 
       const selectedSet = new Set(selection)
-      const transferBar = transfer === undefined
+      const detailSelectedSet = new Set(detailSelection)
+
+      const transferLine = transfer === undefined
         ? null
         : h('div', { style: { flex: '0 0 auto' } },
           h(ProgressBar, {
@@ -1427,33 +1844,42 @@ window.__ModuleLoader__.load({
           }, transfer.label + (transfer.percent > 0 && transfer.percent < 100 ? ' ' + transfer.percent + '%' : '')),
         )
 
-      /** A 12px chevron that rotates when its directory opens, as the host draws it. */
-      const chevron = (open) => h('svg', {
-        width: 12, height: 12, viewBox: '0 0 12 12', 'aria-hidden': 'true',
-        style: {
-          display: 'block',
-          transform: open ? 'rotate(90deg)' : 'none',
-          transition: 'transform .12s ease',
-        },
-      }, h('path', {
-        d: 'M4.5 2.5 L8 6 L4.5 9.5',
-        fill: 'none', stroke: 'currentColor', strokeWidth: 1.4,
-        strokeLinecap: 'round', strokeLinejoin: 'round',
-      }))
+      /** The disclosure chevron; the host rotates the same glyph. */
+      const chevron = (open, loading) => {
+        if (loading === true) {
+          return h('span', { style: { color: 'var(--dsw-alias-label-tertiary, #6b7280)' } }, spinner(12))
+        }
+        return h('svg', {
+          width: 12, height: 12, viewBox: '0 0 12 12', 'aria-hidden': 'true',
+          style: { display: 'block', transform: open ? 'rotate(90deg)' : 'none', transition: 'transform .12s ease' },
+        }, h('path', {
+          d: 'M4.5 2.5 L8 6 L4.5 9.5',
+          fill: 'none', stroke: 'currentColor', strokeWidth: 1.4,
+          strokeLinecap: 'round', strokeLinejoin: 'round',
+        }))
+      }
 
-      /** The leaf marker: a quiet 4px dot in the same slot as the chevron. */
-      const leafDot = () => h('svg', {
-        width: 12, height: 12, viewBox: '0 0 12 12', 'aria-hidden': 'true',
-        style: { display: 'block' },
-      }, h('circle', { cx: 6, cy: 6, r: 2, fill: 'currentColor', opacity: 0.55 }))
+      const rowStyle = (depth, active) => ({
+        display: 'flex', alignItems: 'center', gap: '6px',
+        padding: '2px 8px 2px ' + (8 + depth * 12) + 'px',
+        borderRadius: '4px', cursor: 'pointer',
+        background: active ? colors.hover : 'transparent',
+        fontSize: '12px',
+      })
 
       return h('div', {
-        style: { ...styles.tree, width: props.width + 'px' },
-        onContextMenu: (event) => openMenu(event, undefined),
+        style: {
+          display: 'flex', flexDirection: 'column', height: '100%', minWidth: 0,
+          width: props.width + 'px', flex: '0 0 auto',
+          borderRight: '1px solid ' + colors.border,
+        },
+        ref: bodyRef,
       },
         h('div', { style: styles.treeHead },
-          h('span', { style: { overflow: 'hidden', textOverflow: 'ellipsis', flex: '1 1 auto' }, title: currentDir }, L.files),
-          selection.length > 0 ? h('span', { style: { color: colors.secondary } }, selection.length + ' ' + L.selected) : null,
+          h('span', { style: { overflow: 'hidden', textOverflow: 'ellipsis', flex: '1 1 auto' }, title: detailDir }, L.files),
+          selection.length + detailSelection.length > 0
+            ? h('span', { style: { color: colors.secondary } }, (selection.length + detailSelection.length) + ' ' + L.selected)
+            : null,
           h('button', {
             style: { ...styles.button, padding: '0 6px', fontSize: '11px' },
             title: L.upload + ' → ' + currentDir,
@@ -1464,7 +1890,7 @@ window.__ModuleLoader__.load({
             style: { ...styles.button, padding: '0 6px', fontSize: '11px' },
             title: L.refresh,
             disabled: alias === '',
-            onClick: () => { if (alias !== '') reloadDir(currentDir) },
+            onClick: () => { if (alias !== '') { reloadDir(currentDir); setDetailTick((value) => value + 1) } },
           }, '⟳'),
           h('input', {
             ref: fileInputRef,
@@ -1478,70 +1904,118 @@ window.__ModuleLoader__.load({
             },
           }),
         ),
-        transferBar,
+        transferLine,
         error === '' ? null : h('div', { style: { padding: '6px 8px', fontSize: '11px', color: 'var(--dsw-alias-state-error-primary, #e5534b)' } }, error),
-        alias === '' ? null : (rows.length === 0 && listing['/'] !== undefined
-          ? [h('div', { key: 'empty', style: { ...styles.row, color: colors.tertiary, paddingLeft: '18px' } }, L.empty)]
-          : rows.map((row) => {
-            const isDir = row.type === 'dir'
-            const isOpen = expanded[row.path] === true
-            const isSelected = selectedSet.has(row.path)
-            return h('div', {
-              key: row.path,
-              style: {
-                ...styles.row,
-                paddingLeft: (10 + row.depth * 12) + 'px',
-                background: isSelected ? colors.hover : 'transparent',
+
+        // upper pane: the tree
+        h('div', {
+          style: { flex: '1 1 auto', minHeight: 0, overflowY: 'auto', padding: '6px 6px 8px' },
+          onContextMenu: (event) => openMenu(event, undefined),
+        },
+          alias === '' ? null : (treeRows.length === 0 && listing['/'] !== undefined
+            ? [h('div', { key: 'empty', style: { ...styles.row, color: colors.tertiary, paddingLeft: '18px' } }, L.empty)]
+            : treeRows.map((row) => {
+              const isDir = row.type === 'dir'
+              const isOpen = expanded[row.path] === true
+              const loading = treeLoading[row.path] === true || (isOpen && listing[row.path] === undefined)
+              return h('div', {
+                key: row.path,
+                style: rowStyle(row.depth, selectedSet.has(row.path)),
+                title: row.path,
+                onClick: (event) => selectRow(row, event),
+                onDoubleClick: () => {
+                  if (isDir) toggle(row.path)
+                  else props.onInsertPath(row.path)
+                },
+                onContextMenu: (event) => openMenu(event, row),
               },
-              title: row.path,
-              onClick: (event) => selectRow(row, event),
-              onDoubleClick: () => {
-                if (isDir) toggle(row.path)
-                else props.onInsertPath(row.path)
+                h('span', {
+                  style: { width: '14px', flex: '0 0 auto', display: 'inline-flex', justifyContent: 'center', color: 'var(--dsw-alias-label-tertiary, #6b7280)', cursor: isDir ? 'pointer' : 'default' },
+                  title: isDir ? (isOpen ? L.collapse : L.expand) : undefined,
+                  onClick: (event) => {
+                    if (!isDir) return
+                    event.stopPropagation()
+                    toggle(row.path)
+                  },
+                }, isDir ? chevron(isOpen, loading) : null),
+                fileIcon(row),
+                h('span', { style: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, row.name + (isDir ? '/' : '')),
+                isDir ? null : h('span', {
+                  style: { marginLeft: 'auto', paddingLeft: '8px', flex: 'none', fontSize: '10px', fontFamily: 'var(--ds-font-family-code, monospace)', color: colors.tertiary },
+                }, formatSize(row.size)),
+                isDir ? null : h('button', {
+                  style: { ...styles.button, padding: '0 4px', fontSize: '10px', marginLeft: '4px', lineHeight: 1.2 },
+                  title: L.download + ' ' + row.name,
+                  onClick: (event) => {
+                    event.stopPropagation()
+                    setSelection([row.path])
+                    anchorRef.current = row.path
+                    handleDownload(row)
+                  },
+                }, '⇩'),
+              )
+            })),
+        ),
+
+        // divider
+        h('div', {
+          style: { flex: '0 0 auto', height: '6px', cursor: 'row-resize', borderTop: '1px solid ' + colors.border, background: 'transparent' },
+          onMouseDown: startDividerDrag,
+          title: L.resizePanes,
+        }),
+
+        // lower pane: the selected directory
+        h('div', {
+          style: { flex: '0 0 auto', height: bottomHeight + 'px', display: 'flex', flexDirection: 'column', minHeight: 0 },
+          onContextMenu: (event) => openDetailMenu(event, undefined),
+        },
+          h('div', {
+            style: { display: 'flex', alignItems: 'center', gap: '6px', padding: '3px 10px', fontSize: '11px', color: colors.secondary, flex: '0 0 auto' },
+          },
+            detailLoading ? h('span', { style: { color: colors.tertiary } }, spinner(11)) : null,
+            h('span', { style: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontFamily: 'var(--ds-font-family-code, monospace)' }, title: detailDir }, detailDir),
+            h('span', { style: { marginLeft: 'auto', flex: 'none' } }, detailRows.length + ' ' + L.items),
+            h('button', {
+              style: { ...styles.button, padding: '0 5px', fontSize: '10px' },
+              title: L.refresh,
+              onClick: () => setDetailTick((value) => value + 1),
+            }, '⟳'),
+          ),
+          detailError === '' ? null : h('div', { style: { padding: '0 10px 4px', fontSize: '10px', color: 'var(--dsw-alias-state-error-primary, #e5534b)' } }, detailError),
+          h('div', { style: { flex: '1 1 auto', minHeight: 0, overflowY: 'auto', padding: '0 6px 6px' } },
+            detailRows.map((row) => {
+              const isDir = row.type === 'dir'
+              return h('div', {
+                key: row.path,
+                style: rowStyle(0, detailSelectedSet.has(row.path)),
+                title: row.path,
+                onClick: (event) => selectDetailRow(row, event),
+                onDoubleClick: () => activateDetailRow(row),
+                onContextMenu: (event) => openDetailMenu(event, row),
               },
-              onContextMenu: (event) => openMenu(event, row),
-            },
-              h('span', {
-                style: {
-                  width: '16px', flex: '0 0 auto', display: 'inline-flex',
-                  alignItems: 'center', justifyContent: 'center',
-                  color: 'var(--dsw-alias-label-tertiary, #6b7280)',
-                  cursor: isDir ? 'pointer' : 'default',
-                },
-                onClick: (event) => {
-                  if (!isDir) return
-                  event.stopPropagation()
-                  toggle(row.path)
-                },
-              }, isDir ? chevron(isOpen) : leafDot()),
-              h('span', {
-                style: {
-                  overflow: 'hidden', textOverflow: 'ellipsis',
-                  font: 'var(--dsw-font-xxs-strong-12, 600 12px/16px system-ui)',
-                  color: 'var(--dsw-alias-label-primary, #e6e8eb)',
-                },
-              }, row.name + (isDir ? '/' : '')),
-              isDir ? null : h('span', {
-                style: {
-                  marginLeft: 'auto', paddingLeft: '8px', flex: 'none',
-                  font: 'var(--dsw-font-xxxs-11, 11px/14px system-ui)',
-                  fontFamily: 'var(--ds-font-family-code, ui-monospace, monospace)',
-                  color: 'var(--dsw-alias-label-secondary, #8b929c)',
-                },
-              }, formatSize(row.size)),
-              isDir ? null : h('button', {
-                style: { ...styles.button, padding: '0 4px', fontSize: '10px', marginLeft: '4px', lineHeight: 1.2 },
-                title: L.download + ' ' + row.name,
-                onClick: (event) => {
-                  event.stopPropagation()
-                  setSelection([row.path])
-                  anchorRef.current = row.path
-                  handleDownload(row)
-                },
-              }, '⇩'),
-            )
-          })),
-        h('div', { style: styles.hint }, L.insertHint),
+                h('span', { style: { width: '14px', flex: '0 0 auto' } }, null),
+                fileIcon(row),
+                h('span', { style: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, row.name + (isDir ? '/' : '')),
+                isDir ? null : h('span', {
+                  style: { marginLeft: 'auto', paddingLeft: '8px', flex: 'none', fontSize: '10px', fontFamily: 'var(--ds-font-family-code, monospace)', color: colors.tertiary },
+                }, formatSize(row.size)),
+                isDir ? null : h('button', {
+                  style: { ...styles.button, padding: '0 4px', fontSize: '10px', marginLeft: '4px', lineHeight: 1.2 },
+                  title: L.download + ' ' + row.name,
+                  onClick: (event) => {
+                    event.stopPropagation()
+                    setDetailSelection([row.path])
+                    detailAnchorRef.current = row.path
+                    handleDownload(row)
+                  },
+                }, '⇩'),
+              )
+            }),
+            detailRows.length === 0 && detailLoading === false
+              ? h('div', { style: { padding: '4px 8px', fontSize: '11px', color: colors.tertiary } }, L.empty)
+              : null,
+          ),
+        ),
         renderMenu(),
         dialog === undefined ? null : h(Dialog, { ...dialog, onResolve: resolveDialog }),
       )
@@ -1746,6 +2220,10 @@ window.__ModuleLoader__.load({
 
       const hostOptions = hosts.map((host) => h('option', { key: host.alias, value: host.alias }, host.alias))
 
+      const hostEntry = hosts.find((host) => host.alias === alias) || {}
+      const hostUser = typeof hostEntry.user === 'string' ? hostEntry.user : ''
+      const hostAddr = typeof hostEntry.host === 'string' && hostEntry.host !== '' ? hostEntry.host : alias
+
       return h('div', { style: styles.root },
         h('div', { style: styles.bar },
           h('span', { style: { color: colors.secondary } }, L.host),
@@ -1776,9 +2254,10 @@ window.__ModuleLoader__.load({
           h('span', { style: { ...styles.status, color: statusColor(status) } }, statusText(status)),
         ),
         h('div', { style: styles.body },
-          h(FileTree, { alias, user: (hosts.find((host) => host.alias === alias) || {}).user || '', width: treeWidth, onInsertPath: insertPath, onRunText: runText }),
+          h(FileTree, { alias, user: hostUser, width: treeWidth, onInsertPath: insertPath, onRunText: runText }),
           h('div', { style: styles.divider, onMouseDown: startDrag }),
           h('div', { style: styles.termWrap },
+            h(HostStatus, { alias, user: hostUser, host: hostAddr }),
             h('div', { ref: mountRef, style: styles.term }),
           ),
         ),

@@ -45,17 +45,22 @@ dsh-ssh 自己只注册了两个座位：左侧导航的一行，和中央区域
 
 ## 主机状态栏
 
-终端上方一行采样结果，5 秒一次，`document.hidden` 时暂停：
+终端**下方**一条分项状态带，每段一个图标 + 一个值，悬停该段才展开它的详情浮层。5 秒采样一次，`document.hidden` 时暂停。
 
-```
-● HR30 · yeyy@10.0.1.23        CPU 17%   MEM 10%   / 67%   up 3d 1h
-```
+| 段 | 值 | 悬停详情 |
+|---|---|---|
+| 服务器 | 主机名 | 主机名、地址、系统、内核、在线时长 |
+| CPU | 使用率 | 使用率、核心数、load 1/5/15 |
+| RAM | 内存占用 | 内存已用/总量、百分比、Swap、根分区 |
+| ↑ | 上传速率 | 速率、累计发送、统计范围 |
+| ↓ | 下载速率 | 速率、累计接收、统计范围 |
+| 用户 | 登录账号 | 账号、UID、主组、所属组 |
+| 进程 | 进程总数 | 总数、运行中、load 1m |
 
-- 采样命令一次 `exec` 输出 `key=value` 行：`hostname`、`/etc/os-release`、`uname -r`、`nproc`、`/proc/loadavg`、`/proc/uptime`、`free -b`、`df -P /`、`hostname -I`、`/proc/stat`
-- CPU 使用率 = 两次 `/proc/stat` 的 busy/total 差值比；首次无前值，显示 `—`
-- 悬停浮层：主机、账号、地址、系统、内核、CPU、负载、内存、Swap、根分区、在线时长
-- 断线或采样失败时状态点变红并显示原因；非 Linux 主机字段缺失时显示 `—`
-
+- 采样命令一次 `exec` 输出 `key=value` 行：`hostname`、`/etc/os-release`、`uname -r`、`nproc`、`/proc/loadavg`（负载与 running/total）、`/proc/uptime`、`free -b`、`df -P /`、`hostname -I`、`/proc/stat`、`/proc/net/dev`（排除 lo 的收发字节）、`id -u/-gn/-Gn`
+- CPU% = 两次 `/proc/stat` 的 busy/total 差值比；首帧无前值 → `—`
+- 网络速率 = 两次 `/proc/net/dev` 收发字节差 ÷ 实际间隔秒数；计数器回绕或重启导致的负差按 0 处理
+- 断线/采样失败时左侧圆点变红并在右侧显示原因
 ## 权限不足的提示
 
 `ls` 返回 `{"error":"Permission denied"}`、`rm`/`mv`/`tar` 的 stderr 含 `Permission denied`、或下载被拒时，插件不把它塞进角落里的一行红字，而是弹出一个说明框：

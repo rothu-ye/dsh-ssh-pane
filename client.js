@@ -987,13 +987,18 @@ window.__ModuleLoader__.load({
       'kernel=$(uname -r 2>/dev/null)',
       'cpus=$(nproc 2>/dev/null || grep -c ^processor /proc/cpuinfo 2>/dev/null)',
       'load=$(cut -d" " -f1-3 /proc/loadavg 2>/dev/null)',
+      'proc=$(cut -d" " -f4 /proc/loadavg 2>/dev/null)',
       'up=$(cut -d. -f1 /proc/uptime 2>/dev/null)',
       'mem=$(free -b 2>/dev/null | awk \'/^Mem:/{print $3" "$2}\')',
       'swap=$(free -b 2>/dev/null | awk \'/^Swap:/{print $3" "$2}\')',
-      'disk=$(df -P / 2>/dev/null | awk \'NR==2{print $3" "$2" "$5}\')',
+      'disk=$(df -P / 2>/dev/null | awk \'NR==2{print $3" "$2}\')',
       'ip=$(hostname -I 2>/dev/null | awk \'{print $1}\')',
       'stat=$(awk \'/^cpu /{print $2+$3+$4, $5+$6+$7+$8}\' /proc/stat 2>/dev/null)',
-      'echo "host=$host"; echo "os=$os"; echo "kernel=$kernel"; echo "cpus=$cpus"; echo "load=$load"; echo "up=$up"; echo "mem=$mem"; echo "swap=$swap"; echo "disk=$disk"; echo "ip=$ip"; echo "stat=$stat"',
+      'net=$(awk \'NR>2{iface=$1;sub(":","",iface);if(iface=="lo")next;rx+=$2;tx+=$10}END{print rx+0, tx+0}\' /proc/net/dev 2>/dev/null)',
+      'uid=$(id -u 2>/dev/null)',
+      'gname=$(id -gn 2>/dev/null)',
+      'groups=$(id -Gn 2>/dev/null)',
+      'echo "host=$host"; echo "os=$os"; echo "kernel=$kernel"; echo "cpus=$cpus"; echo "load=$load"; echo "proc=$proc"; echo "up=$up"; echo "mem=$mem"; echo "swap=$swap"; echo "disk=$disk"; echo "ip=$ip"; echo "stat=$stat"; echo "net=$net"; echo "uid=$uid"; echo "gname=$gname"; echo "groups=$groups"',
     ].join('; ')
 
     /** Parse the key=value lines the sampling command prints. */
@@ -1004,12 +1009,17 @@ window.__ModuleLoader__.load({
         if (eq <= 0) continue
         out[line.slice(0, eq).trim()] = line.slice(eq + 1).trim()
       }
-      const nums = (value) => String(value || '').split(/\s+/).map((piece) => Number(piece)).filter((n) => isFinite(n))
+      const nums = (value) => String(value === undefined ? '' : value)
+        .split(/\s+/)
+        .map((piece) => Number(piece))
+        .filter((number) => isFinite(number))
       const load = nums(out.load)
       const mem = nums(out.mem)
       const swap = nums(out.swap)
       const disk = nums(out.disk)
       const stat = nums(out.stat)
+      const net = nums(out.net)
+      const proc = String(out.proc || '').split('/')
       return {
         host: out.host || '',
         os: out.os || '',
@@ -1018,6 +1028,8 @@ window.__ModuleLoader__.load({
         load1: load[0] || 0,
         load5: load[1] || 0,
         load15: load[2] || 0,
+        procsRunning: Number(proc[0]) || 0,
+        procsTotal: Number(proc[1]) || 0,
         uptime: Number(out.up) || 0,
         memUsed: mem[0] || 0,
         memTotal: mem[1] || 0,
@@ -1030,6 +1042,11 @@ window.__ModuleLoader__.load({
         ip: out.ip || '',
         statBusy: stat[0] || 0,
         statTotal: stat[1] || 0,
+        netRx: net[0] || 0,
+        netTx: net[1] || 0,
+        uid: out.uid || '',
+        gname: out.gname || '',
+        groups: out.groups || '',
       }
     }
 
@@ -1053,24 +1070,59 @@ window.__ModuleLoader__.load({
       return (value >= 100 ? Math.round(value) : value.toFixed(1)) + ' ' + units[unit]
     }
 
+    /** A transfer rate, or an em dash before the first usable pair of samples. */
+    function formatRate(bytesPerSecond) {
+      if (bytesPerSecond === null || bytesPerSecond === undefined) return '—'
+      return formatBytes(bytesPerSecond) + '/s'
+    }
+
     /** Percent of a part inside a whole, rounded, or null when unknown. */
     function percentOf(part, whole) {
       if (!whole || whole <= 0) return null
       return Math.round((part / whole) * 1000) / 10
     }
 
+    /** The small glyphs the status bar uses in place of labels. */
+    const STATUS_ICONS = {
+      server: (color) => h('svg', { width: 12, height: 12, viewBox: '0 0 16 16', 'aria-hidden': 'true', style: { display: 'block' } },
+        h('rect', { x: 2.4, y: 3, width: 11.2, height: 4.2, rx: 1.1, fill: 'none', stroke: color, strokeWidth: 1.2 }),
+        h('rect', { x: 2.4, y: 8.8, width: 11.2, height: 4.2, rx: 1.1, fill: 'none', stroke: color, strokeWidth: 1.2 }),
+        h('circle', { cx: 4.6, cy: 5.1, r: 0.75, fill: color }),
+        h('circle', { cx: 4.6, cy: 10.9, r: 0.75, fill: color })),
+      cpu: (color) => h('svg', { width: 12, height: 12, viewBox: '0 0 16 16', 'aria-hidden': 'true', style: { display: 'block' } },
+        h('rect', { x: 3.6, y: 3.6, width: 8.8, height: 8.8, rx: 1.4, fill: 'none', stroke: color, strokeWidth: 1.2 }),
+        h('rect', { x: 6, y: 6, width: 4, height: 4, rx: 0.6, fill: color }),
+        h('path', { d: 'M6 1.8v1.6M10 1.8v1.6M6 12.6v1.6M10 12.6v1.6M1.8 6h1.6M1.8 10h1.6M12.6 6h1.6M12.6 10h1.6', stroke: color, strokeWidth: 1.1, strokeLinecap: 'round' })),
+      ram: (color) => h('svg', { width: 12, height: 12, viewBox: '0 0 16 16', 'aria-hidden': 'true', style: { display: 'block' } },
+        h('rect', { x: 1.8, y: 4.6, width: 12.4, height: 6.8, rx: 1.2, fill: 'none', stroke: color, strokeWidth: 1.2 }),
+        h('path', { d: 'M4.4 7v2.4M6.6 7v2.4M8.8 7v2.4M11 7v2.4', stroke: color, strokeWidth: 1.1, strokeLinecap: 'round' })),
+      up: (color) => h('svg', { width: 12, height: 12, viewBox: '0 0 16 16', 'aria-hidden': 'true', style: { display: 'block' } },
+        h('path', { d: 'M8 12.6V3.6M4.6 7L8 3.6 11.4 7', fill: 'none', stroke: color, strokeWidth: 1.4, strokeLinecap: 'round', strokeLinejoin: 'round' })),
+      down: (color) => h('svg', { width: 12, height: 12, viewBox: '0 0 16 16', 'aria-hidden': 'true', style: { display: 'block' } },
+        h('path', { d: 'M8 3.4v9M4.6 9L8 12.4 11.4 9', fill: 'none', stroke: color, strokeWidth: 1.4, strokeLinecap: 'round', strokeLinejoin: 'round' })),
+      user: (color) => h('svg', { width: 12, height: 12, viewBox: '0 0 16 16', 'aria-hidden': 'true', style: { display: 'block' } },
+        h('circle', { cx: 8, cy: 5.6, r: 2.5, fill: 'none', stroke: color, strokeWidth: 1.2 }),
+        h('path', { d: 'M3.4 13.2c0-2.4 2.1-3.9 4.6-3.9s4.6 1.5 4.6 3.9', fill: 'none', stroke: color, strokeWidth: 1.2, strokeLinecap: 'round' })),
+      procs: (color) => h('svg', { width: 12, height: 12, viewBox: '0 0 16 16', 'aria-hidden': 'true', style: { display: 'block' } },
+        h('path', { d: 'M3.2 4.4h9.6M3.2 8h9.6M3.2 11.6h9.6', stroke: color, strokeWidth: 1.3, strokeLinecap: 'round' }),
+        h('circle', { cx: 2, cy: 4.4, r: 0.7, fill: color }),
+        h('circle', { cx: 2, cy: 8, r: 0.7, fill: color }),
+        h('circle', { cx: 2, cy: 11.6, r: 0.7, fill: color })),
+    }
+
     /**
-     * MobaXterm-style host bar above the terminal: one line, a hover panel with
-     * the details, sampled every five seconds while the page is visible.
+     * The host strip under the terminal: one segment per measurement, each with
+     * its own glyph and its own hover panel, the way MobaXterm lays it out.
      * @param props.alias - host alias to sample.
-     * @param props.user - login user, for the label.
-     * @param props.host - configured address, for the label.
+     * @param props.user - login user, for the user segment.
+     * @param props.host - configured address, for the hover panel.
      */
     function HostStatus(props) {
       const [info, setInfo] = React.useState(undefined)
       const [failure, setFailure] = React.useState('')
-      const [hover, setHover] = React.useState(false)
+      const [hover, setHover] = React.useState('')
       const previousRef = React.useRef(undefined)
+      const netRef = React.useRef(undefined)
 
       React.useEffect(() => {
         if (props.alias === '') return undefined
@@ -1079,6 +1131,7 @@ window.__ModuleLoader__.load({
         const sample = async () => {
           if (typeof document !== 'undefined' && document.hidden === true) return
           try {
+            const startedAt = Date.now()
             const text = await execRemote(props.alias, STATUS_COMMAND)
             if (!alive) return
             const parsed = parseStatus(text)
@@ -1090,7 +1143,21 @@ window.__ModuleLoader__.load({
               if (total > 0) cpu = Math.max(0, Math.min(100, Math.round((busy / total) * 1000) / 10))
             }
             previousRef.current = { statBusy: parsed.statBusy, statTotal: parsed.statTotal }
-            setInfo({ ...parsed, cpu })
+
+            const net = netRef.current
+            let txRate = null
+            let rxRate = null
+            if (net !== undefined && startedAt > net.at) {
+              const seconds = (startedAt - net.at) / 1000
+              const deltaTx = parsed.netTx - net.tx
+              const deltaRx = parsed.netRx - net.rx
+              // A reboot resets the counters; a negative delta is not a rate.
+              txRate = deltaTx >= 0 ? deltaTx / seconds : 0
+              rxRate = deltaRx >= 0 ? deltaRx / seconds : 0
+            }
+            netRef.current = { at: startedAt, tx: parsed.netTx, rx: parsed.netRx }
+
+            setInfo({ ...parsed, cpu, txRate, rxRate })
             setFailure('')
           } catch (error) {
             if (!alive) return
@@ -1108,74 +1175,122 @@ window.__ModuleLoader__.load({
         }
       }, [props.alias])
 
-      const dot = failure !== ''
+      const known = info !== undefined
+      const memPct = known ? percentOf(info.memUsed, info.memTotal) : null
+      const diskPct = known ? info.diskPct : null
+      const cpuText = known && info.cpu !== null && info.cpu !== undefined ? info.cpu + '%' : '—'
+      const ramText = memPct === null ? '—' : Math.round(memPct) + '%'
+      const nameText = known && info.host !== '' ? info.host : (props.host === '' ? '—' : props.host)
+      const userText = props.user === '' ? '—' : props.user
+      const procsText = known && info.procsTotal > 0 ? String(info.procsTotal) : '—'
+
+      const segments = [
+        {
+          key: 'name', icon: 'server', value: nameText, color: 'var(--dsw-alias-label-primary, #e6e8eb)',
+          rows: [
+            ['主机名', known ? info.host || '—' : '—'],
+            ['地址', known && info.ip !== '' ? info.ip : props.host || '—'],
+            ['系统', known ? info.os || '—' : '—'],
+            ['内核', known ? info.kernel || '—' : '—'],
+            ['在线', known ? formatUptime(info.uptime) : '—'],
+          ],
+        },
+        {
+          key: 'cpu', icon: 'cpu', value: cpuText, color: 'var(--dsw-alias-label-primary, #e6e8eb)',
+          rows: [
+            ['使用率', cpuText],
+            ['核心数', known ? String(info.cpus || '—') : '—'],
+            ['负载 1m', known ? String(info.load1) : '—'],
+            ['负载 5m', known ? String(info.load5) : '—'],
+            ['负载 15m', known ? String(info.load15) : '—'],
+          ],
+        },
+        {
+          key: 'ram', icon: 'ram', value: ramText, color: 'var(--dsw-alias-label-primary, #e6e8eb)',
+          rows: [
+            ['内存', known ? formatBytes(info.memUsed) + ' / ' + formatBytes(info.memTotal) : '—'],
+            ['占用', ramText],
+            ['Swap', known ? formatBytes(info.swapUsed) + ' / ' + formatBytes(info.swapTotal) : '—'],
+            ['根分区', known ? formatBytes(info.diskUsed) + ' / ' + formatBytes(info.diskTotal) + ' (' + diskPct + '%)' : '—'],
+          ],
+        },
+        {
+          key: 'up', icon: 'up', value: known ? formatRate(info.txRate) : '—', color: 'var(--dsw-alias-label-secondary, #8b929c)',
+          rows: [
+            ['上传速率', known ? formatRate(info.txRate) : '—'],
+            ['本次开机累计发送', known ? formatBytes(info.netTx) : '—'],
+            ['统计范围', '除 lo 外的所有网卡'],
+          ],
+        },
+        {
+          key: 'down', icon: 'down', value: known ? formatRate(info.rxRate) : '—', color: 'var(--dsw-alias-label-secondary, #8b929c)',
+          rows: [
+            ['下载速率', known ? formatRate(info.rxRate) : '—'],
+            ['本次开机累计接收', known ? formatBytes(info.netRx) : '—'],
+            ['统计范围', '除 lo 外的所有网卡'],
+          ],
+        },
+        {
+          key: 'user', icon: 'user', value: userText, color: 'var(--dsw-alias-label-secondary, #8b929c)',
+          rows: [
+            ['账号', userText],
+            ['UID', known ? info.uid || '—' : '—'],
+            ['主组', known ? info.gname || '—' : '—'],
+            ['所属组', known ? info.groups || '—' : '—'],
+          ],
+        },
+        {
+          key: 'procs', icon: 'procs', value: procsText, color: 'var(--dsw-alias-label-secondary, #8b929c)',
+          rows: [
+            ['进程总数', procsText],
+            ['运行中', known ? String(info.procsRunning) : '—'],
+            ['负载 1m', known ? String(info.load1) : '—'],
+          ],
+        },
+      ]
+
+      const dotColor = failure !== ''
         ? 'var(--dsw-alias-state-error-primary, #e5534b)'
-        : (info === undefined ? 'var(--dsw-alias-label-tertiary, #6b7280)' : 'var(--dsw-alias-state-success-primary, #3ba55d)')
-
-      const name = info !== undefined && info.host !== '' ? info.host : props.host
-      const cpuText = info !== undefined && info.cpu !== null && info.cpu !== undefined ? info.cpu + '%' : '—'
-      const memText = info !== undefined ? (percentOf(info.memUsed, info.memTotal) === null ? '—' : percentOf(info.memUsed, info.memTotal) + '%') : '—'
-      const diskText = info !== undefined && info.diskPct ? info.diskPct + '%' : '—'
-      const upText = info !== undefined ? formatUptime(info.uptime) : '—'
-
-      const rows = info === undefined
-        ? [['状态', failure === '' ? '采样中…' : failure]]
-        : [
-          ['主机', info.host || '—'],
-          ['账号', props.user === '' ? '—' : props.user],
-          ['地址', info.ip !== '' ? info.ip : props.host],
-          ['系统', info.os || '—'],
-          ['内核', info.kernel || '—'],
-          ['CPU', (info.cpus || '—') + ' 核 · 使用率 ' + cpuText],
-          ['负载', info.load1 + ' / ' + info.load5 + ' / ' + info.load15],
-          ['内存', formatBytes(info.memUsed) + ' / ' + formatBytes(info.memTotal) + (memText === '—' ? '' : ' (' + memText + ')')],
-          ['Swap', formatBytes(info.swapUsed) + ' / ' + formatBytes(info.swapTotal)],
-          ['根分区', formatBytes(info.diskUsed) + ' / ' + formatBytes(info.diskTotal) + (diskText === '—' ? '' : ' (' + diskText + ')')],
-          ['在线', upText],
-        ]
+        : (known ? 'var(--dsw-alias-state-success-primary, #3ba55d)' : 'var(--dsw-alias-label-tertiary, #6b7280)')
 
       return h('div', {
-        style: { flex: '0 0 auto', position: 'relative' },
-        onMouseEnter: () => setHover(true),
-        onMouseLeave: () => setHover(false),
-      },
-        h('div', {
-          style: {
-            display: 'flex', alignItems: 'center', gap: '8px', padding: '3px 10px',
-            fontSize: '11px', color: 'var(--dsw-alias-label-secondary, #8b929c)',
-            borderBottom: '1px solid ' + colors.border, whiteSpace: 'nowrap', overflow: 'hidden',
-          },
+        style: {
+          flex: '0 0 auto', display: 'flex', alignItems: 'stretch',
+          borderTop: '1px solid ' + colors.border, fontSize: '11px',
+          color: 'var(--dsw-alias-label-secondary, #8b929c)',
+          overflowX: 'auto', whiteSpace: 'nowrap',
         },
-          h('span', { style: { width: '6px', height: '6px', borderRadius: '50%', background: dot, flex: 'none' } }),
-          h('span', { style: { color: 'var(--dsw-alias-label-primary, #e6e8eb)', overflow: 'hidden', textOverflow: 'ellipsis' } }, name === '' ? '—' : name),
-          h('span', { style: { opacity: 0.6 } }, '·'),
-          h('span', { style: { overflow: 'hidden', textOverflow: 'ellipsis' } },
-            (props.user === '' ? '' : props.user + '@') + (props.host === '' ? '' : props.host)),
-          h('span', { style: { marginLeft: 'auto', display: 'flex', gap: '10px', flex: 'none' } },
-            h('span', null, 'CPU ' + cpuText),
-            h('span', null, 'MEM ' + memText),
-            h('span', null, '/ ' + diskText),
-            h('span', null, 'up ' + upText),
-          ),
-        ),
-        hover === false ? null : h('div', {
-          style: {
-            position: 'absolute', zIndex: 90, left: '6px', bottom: '100%', marginBottom: '4px',
-            minWidth: '260px', padding: '8px 10px', borderRadius: '8px',
-            background: 'var(--dsw-alias-bg-layer-2, #16181d)',
-            border: '1px solid ' + colors.border,
-            boxShadow: '0 10px 28px rgba(0, 0, 0, 0.38)',
-            display: 'grid', gridTemplateColumns: 'auto 1fr', gap: '3px 12px',
-            fontSize: '11px', color: 'var(--dsw-alias-label-secondary, #8b929c)',
-            pointerEvents: 'none',
-          },
-        }, rows.map(([key, value], index) => [
-          h('span', { key: 'k' + index, style: { color: 'var(--dsw-alias-label-tertiary, #6b7280)' } }, key),
-          h('span', {
-            key: 'v' + index,
-            style: { color: 'var(--dsw-alias-label-primary, #e6e8eb)', overflow: 'hidden', textOverflow: 'ellipsis' },
-          }, value),
-        ])),
+      },
+        h('span', {
+          style: { display: 'flex', alignItems: 'center', padding: '0 7px', flex: 'none' },
+          title: failure === '' ? '采样正常' : failure,
+        }, h('span', { style: { width: '6px', height: '6px', borderRadius: '50%', background: dotColor } })),
+        segments.map((segment) => h('div', {
+          key: segment.key,
+          style: { position: 'relative', display: 'flex', alignItems: 'center', gap: '5px', padding: '3px 9px', flex: 'none', cursor: 'default' },
+          onMouseEnter: () => setHover(segment.key),
+          onMouseLeave: () => setHover(''),
+        },
+          h('span', { style: { color: 'var(--dsw-alias-label-tertiary, #6b7280)', flex: 'none' } }, STATUS_ICONS[segment.icon]('currentColor')),
+          h('span', { style: { color: segment.color, fontFamily: 'var(--ds-font-family-code, monospace)' } }, segment.value),
+          hover === segment.key ? h('div', {
+            style: {
+              position: 'absolute', zIndex: 95, left: '0', bottom: '100%', marginBottom: '6px',
+              minWidth: '230px', padding: '8px 10px', borderRadius: '8px',
+              background: 'var(--dsw-alias-bg-layer-2, #16181d)', border: '1px solid ' + colors.border,
+              boxShadow: '0 10px 28px rgba(0, 0, 0, 0.38)',
+              display: 'grid', gridTemplateColumns: 'auto 1fr', gap: '3px 12px',
+              fontSize: '11px', color: 'var(--dsw-alias-label-secondary, #8b929c)', pointerEvents: 'none',
+            },
+          }, segment.rows.map(([key, value], index) => [
+            h('span', { key: 'k' + index, style: { color: 'var(--dsw-alias-label-tertiary, #6b7280)' } }, key),
+            h('span', { key: 'v' + index, style: { color: 'var(--dsw-alias-label-primary, #e6e8eb)', overflow: 'hidden', textOverflow: 'ellipsis' } }, value),
+          ])) : null,
+        )),
+        failure === '' ? null : h('span', {
+          style: { display: 'flex', alignItems: 'center', padding: '0 9px', color: 'var(--dsw-alias-state-error-primary, #e5534b)', overflow: 'hidden', textOverflow: 'ellipsis' },
+          title: failure,
+        }, failure),
       )
     }
 
@@ -2259,8 +2374,8 @@ window.__ModuleLoader__.load({
           h(FileTree, { alias, user: hostUser, width: treeWidth, onInsertPath: insertPath, onRunText: runText }),
           h('div', { style: styles.divider, onMouseDown: startDrag }),
           h('div', { style: styles.termWrap },
-            h(HostStatus, { alias, user: hostUser, host: hostAddr }),
             h('div', { ref: mountRef, style: styles.term }),
+            h(HostStatus, { alias, user: hostUser, host: hostAddr }),
           ),
         ),
         authAsk === undefined ? null : h(Dialog, {
